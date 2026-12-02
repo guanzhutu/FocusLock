@@ -16,7 +16,7 @@
 ## 安裝
 
 1. 下載這個專案（綠色 **Code** 按鈕 → **Download ZIP**）並解壓縮
-2. 雙擊 **`安裝或更新.cmd`**，允許系統管理員權限
+2. 雙擊 **`Install-or-Update.cmd`**，允許系統管理員權限
    - 或手動：用**系統管理員身分**開 PowerShell，在資料夾裡執行
      ```powershell
      Set-ExecutionPolicy -Scope Process Bypass; .\install.ps1
@@ -24,7 +24,7 @@
 3. 從開始功能表（或資料夾裡）的 **FocusLock** 捷徑開啟介面
 4. 重新開啟瀏覽器，安全 DNS 原則才會生效
 
-更新：下載新版後再執行一次 `安裝或更新.cmd`。解除安裝：用系統管理員身分執行 `.\uninstall.ps1`。
+更新：下載新版後再執行一次 `Install-or-Update.cmd`。解除安裝：用系統管理員身分執行 `.\uninstall.ps1`。
 
 ## 運作方式
 
