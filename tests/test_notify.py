@@ -26,19 +26,21 @@ class NotifierTest(unittest.TestCase):
         return [b for _, b in self.n.check(allowances, **kw)]
 
     def test_threshold_lists(self):
-        self.assertEqual([k for k, _ in thresholds_for(30)], ["half", "10", "5"])        # 60、30 不小於額度 → 略過
-        self.assertEqual([k for k, _ in thresholds_for(60)], ["half", "10", "5"])        # 一半 = 30 分 → 30 不重複
-        self.assertEqual([k for k, _ in thresholds_for(120)], ["half", "30", "10", "5"])  # 一半 = 60 分 → 60 不重複
-        self.assertEqual([k for k, _ in thresholds_for(180)], ["half", "60", "30", "10", "5"])
-        self.assertEqual([k for k, _ in thresholds_for(5)], ["half"])
+        T = lambda m: [(k, round(sec / 60, 2)) for k, sec in thresholds_for(m)]
+        self.assertEqual(T(120), [("half", 60), ("p25", 30), ("p10", 12), ("5", 5)])   # 全部都有
+        self.assertEqual(T(60), [("half", 30), ("p25", 15), ("5", 5)])                 # 10% = 6 分，離 5 分太近 → 跳過
+        self.assertEqual(T(30), [("half", 15), ("p25", 7.5), ("5", 5)])                # 10% = 3 分，比 5 分還晚 → 跳過
+        self.assertEqual(T(20), [("half", 10), ("5", 5)])                              # 25% = 5 分，跟 5 分重疊 → 跳過
+        self.assertEqual(T(10), [("5", 5)])                                            # 一半 = 5 分 → 只留 5 分
+        self.assertEqual(T(5), [("half", 2.5)])                                        # 額度只有 5 分：沒有「剩 5 分」
 
     def test_allowance_token_rearms_notifications(self):
         self.assertEqual(len(self.bodies(yt(30, exhausted=True))), 1)
-        self.assertEqual(self.bodies(yt(20)), ["YouTube 今天剩 10 分鐘。"])
-        self.assertEqual(self.bodies(yt(20)), [])                         # 同一輪不重複
-        again = yt(20)
+        self.assertEqual(self.bodies(yt(25)), ["YouTube 今天剩 5 分鐘。"])
+        self.assertEqual(self.bodies(yt(25)), [])                         # 同一輪不重複
+        again = yt(25)
         again[0]["resets"] = 1                                            # 用了額度重置券 → 重新提醒
-        self.assertEqual(self.bodies(again), ["YouTube 今天剩 10 分鐘。"])
+        self.assertEqual(self.bodies(again), ["YouTube 今天剩 5 分鐘。"])
         out = yt(30, exhausted=True)
         out[0]["resets"] = 1
         self.assertEqual(len(self.bodies(out)), 1)                        # 第二次用完也會通知
@@ -47,18 +49,21 @@ class NotifierTest(unittest.TestCase):
         self.assertEqual(self.bodies(yt(10)), [])
         self.assertEqual(self.bodies(yt(15)), ["YouTube 已經用了一半，今天剩 15 分鐘（額度 30 分）。"])
         self.assertEqual(self.bodies(yt(16)), [])                       # 同一門檻不重複
-        self.assertEqual(self.bodies(yt(20)), ["YouTube 今天剩 10 分鐘。"])
+        self.assertEqual(self.bodies(yt(20)), [])                       # 舊的「剩 10 分」不再提醒
+        self.assertEqual(self.bodies(yt(23)), ["YouTube 今天剩 7 分鐘（剩 25%）。"])
         self.assertEqual(self.bodies(yt(25)), ["YouTube 今天剩 5 分鐘。"])
         self.assertEqual(self.bodies(yt(29)), [])                       # 沒有「剩 1 分鐘」
         self.assertEqual(self.bodies(yt(30, exhausted=True)),
                          ["YouTube 今天的 30 分鐘用完了，封鎖到午夜。"])
         self.assertEqual(self.bodies(yt(31, exhausted=True)), [])
 
-    def test_long_allowance_60_and_30(self):
+    def test_long_allowance_percentages(self):
         a = lambda used: yt(used, minutes=180)
         self.assertEqual(self.bodies(a(90)), ["YouTube 已經用了一半，今天剩 90 分鐘（額度 180 分）。"])
-        self.assertEqual(self.bodies(a(120)), ["YouTube 今天剩 60 分鐘。"])
-        self.assertEqual(self.bodies(a(150)), ["YouTube 今天剩 30 分鐘。"])
+        self.assertEqual(self.bodies(a(120)), [])                       # 不再有固定的「剩 60 分」
+        self.assertEqual(self.bodies(a(135)), ["YouTube 今天剩 45 分鐘（剩 25%）。"])
+        self.assertEqual(self.bodies(a(162)), ["YouTube 今天剩 18 分鐘（剩 10%）。"])
+        self.assertEqual(self.bodies(a(175)), ["YouTube 今天剩 5 分鐘。"])
 
     def test_jump_sends_only_nearest(self):
         self.assertEqual(self.bodies(yt(28)), ["YouTube 今天剩 2 分鐘。"])  # 一次跨過一半、10、5 → 只通知 5 分那個
@@ -69,33 +74,33 @@ class NotifierTest(unittest.TestCase):
         self.assertEqual(self.bodies(yt(3, minutes=5)), ["YouTube 已經用了一半，今天剩 2 分鐘（額度 5 分）。"])
 
     def test_pending_usage_counted(self):
-        # 引擎只知道 19 分鐘，但還有 90 秒沒回報 → 已經剩不到 10 分鐘
-        self.assertEqual(self.bodies(yt(19), pending_sites={"m.youtube.com": 90}), ["YouTube 今天剩 10 分鐘。"])
+        # 引擎只知道 24 分鐘，但還有 60 秒沒回報 → 已經剩 5 分鐘
+        self.assertEqual(self.bodies(yt(24), pending_sites={"m.youtube.com": 60}), ["YouTube 今天剩 5 分鐘。"])
 
     def test_excepted_pending_not_counted(self):
         self.assertEqual(self.bodies(yt(14), pending_sites={"music.youtube.com": 90},
                                      exceptions=["music.youtube.com"]), [])
 
     def test_survives_restart_and_resets_next_day(self):
-        self.bodies(yt(20))
+        self.bodies(yt(25))
         again = AllowanceNotifier(self.path, today=lambda: self.day)       # 小幫手重開
-        self.assertEqual([b for _, b in again.check(yt(20))], [])
+        self.assertEqual([b for _, b in again.check(yt(25))], [])
         self.day = "2026-11-30"
-        self.assertEqual([b for _, b in again.check(yt(20))], ["YouTube 今天剩 10 分鐘。"])
+        self.assertEqual([b for _, b in again.check(yt(25))], ["YouTube 今天剩 5 分鐘。"])
 
     def test_used_up_message_mentions_reset_time(self):
         self.assertEqual([b for _, b in self.n.check(yt(30, exhausted=True), reset="07:00")],
                          ["YouTube 今天的 30 分鐘用完了，封鎖到 07:00 重置。"])
 
     def test_engine_day_used(self):
-        self.bodies(yt(20))
-        self.assertEqual([b for _, b in self.n.check(yt(20), day="2026-11-29")], [])
-        self.assertEqual([b for _, b in self.n.check(yt(20), day="2026-11-30")], ["YouTube 今天剩 10 分鐘。"])
+        self.bodies(yt(25))
+        self.assertEqual([b for _, b in self.n.check(yt(25), day="2026-11-29")], [])
+        self.assertEqual([b for _, b in self.n.check(yt(25), day="2026-11-30")], ["YouTube 今天剩 5 分鐘。"])
 
     def test_bonus_restarts_thresholds(self):
         self.assertEqual(self.bodies(yt(30, exhausted=True)), ["YouTube 今天的 30 分鐘用完了，封鎖到午夜。"])
         b = [dict(yt(50)[0], bonus=30)]                          # 看完影片 +30 分 → 上限 60，剩 10 分
-        self.assertEqual(self.bodies(b), ["YouTube 今天剩 10 分鐘。"])
+        self.assertEqual(self.bodies(b), ["YouTube 今天剩 10 分鐘（剩 25%）。"])
         b = [dict(yt(60, exhausted=True)[0], bonus=30)]
         self.assertEqual(self.bodies(b), ["YouTube 今天的 60 分鐘用完了，封鎖到午夜。"])
 

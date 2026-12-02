@@ -51,15 +51,22 @@ def popup(title: str, body: str, seconds: int = 20) -> bool:
                                     0x40 | 0x10000 | 0x40000, seconds, ctypes.byref(resp), False))
 
 
-THRESHOLDS = (60, 30, 10, 5)    # 剩幾分鐘時通知（額度本身小於等於這個值就略過）；另外還有「用到一半」
+PERCENTS = (50, 25, 10)         # 剩下額度的幾 % 時通知
+LAST_MINUTES = 5                # 最後一次：剩 5 分鐘（額度本身不到 5 分鐘就略過）
+MIN_GAP = 2 * 60                # 跟下一次提醒相差不到 2 分鐘的百分比提醒就略過（保留比較晚的那個）
 
 
 def thresholds_for(minutes: int) -> list[tuple[str, float]]:
-    """這個額度要在哪些時間點通知：[(標記, 剩幾秒時)]，由大到小。「一半」和固定門檻重疊時只留一個。"""
-    half = minutes * 30.0
-    out = [("half", half)]
-    out += [(str(t), t * 60.0) for t in THRESHOLDS if t < minutes and t * 60.0 != half]
-    return sorted(out, key=lambda x: -x[1])
+    """這個額度要在哪些時間點通知：[(標記, 剩幾秒時)]，由大到小。
+    從最後的「剩 5 分鐘」往前排；百分比提醒跟後面那一次太接近（差不到 2 分鐘）就跳過。"""
+    total = minutes * 60.0
+    kept = [(str(LAST_MINUTES), LAST_MINUTES * 60.0)] if LAST_MINUTES < minutes else []
+    for p in sorted(PERCENTS):                  # 10% → 25% → 50%
+        sec = total * p / 100
+        later = kept[-1][1] if kept else 0.0
+        if sec - later >= MIN_GAP:
+            kept.append(("half" if p == 50 else f"p{p}", sec))
+    return sorted(kept, key=lambda x: -x[1])
 
 
 class AllowanceNotifier:
@@ -127,6 +134,9 @@ class AllowanceNotifier:
                     if key.startswith("half"):
                         out.append(("FocusLock 每日額度",
                                     f"{name} 已經用了一半，今天剩 {left_min} 分鐘（額度 {limit_min} 分）。"))
+                    elif key.startswith("p"):
+                        pct = key[1:].split("+")[0].split("r")[0]
+                        out.append(("FocusLock 每日額度", f"{name} 今天剩 {left_min} 分鐘（剩 {pct}%）。"))
                     else:
                         out.append(("FocusLock 每日額度", f"{name} 今天剩 {left_min} 分鐘。"))
         return out
