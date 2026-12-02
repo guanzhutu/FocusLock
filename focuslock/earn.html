@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FocusLock 看影片換時間</title>
+<style>
+  :root { --bg:#f6f5f2; --fg:#1f2328; --muted:#6a6f76; --card:#fff; --line:#e4e2dc; --accent:#3d6fb6; --ok:#2a7a2a; --warn:#b03000; --track:#e8ecf2; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#16181b; --fg:#e8e6e3; --muted:#9aa0a6; --card:#1f2226; --line:#2d3136; --accent:#7aa2e3; --ok:#6fcf7f; --warn:#ff8a5c; --track:#2b3038; }
+  }
+  html, body { margin:0; background:var(--bg); color:var(--fg); font-family:"Microsoft JhengHei UI","Segoe UI",sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:20px 16px 40px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 14px; line-height:1.6; }
+  .player { position:relative; width:100%; aspect-ratio:16/9; background:#000; border-radius:12px; overflow:hidden; }
+  .player > div, .player iframe { position:absolute; inset:0; width:100%; height:100%; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-top:14px; }
+  .bar { height:10px; background:var(--track); border-radius:6px; overflow:hidden; margin:8px 0 6px; }
+  .bar > i { display:block; height:100%; width:0; background:var(--accent); transition:width .4s; }
+  .row { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; font-variant-numeric:tabular-nums; }
+  #msg { font-weight:600; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); }
+  ul { margin:8px 0 0; padding-left:20px; color:var(--muted); line-height:1.7; }
+  .audio { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 16px; }
+  .audio audio { width:100%; }
+  .qweek { margin-top:12px; padding:12px 14px; border-left:4px solid var(--accent); background:var(--bg); border-radius:6px; line-height:1.6; }
+  .quiz .q { margin:16px 0 6px; font-weight:600; white-space:pre-line; line-height:1.5; }
+  .quiz label { display:block; padding:7px 10px; margin:4px 0; border:1px solid var(--line); border-radius:8px; cursor:pointer; }
+  .quiz label:hover { border-color:var(--accent); }
+  .quiz input { margin-right:8px; }
+  button { font:inherit; font-weight:600; padding:9px 18px; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; margin-top:14px; }
+  button:disabled { opacity:.5; cursor:default; }
+  .hidden { display:none; }
+  #trbody { max-height:420px; overflow-y:auto; margin-top:10px; line-height:1.7; padding-right:6px; }
+  #trbody p { margin:0 0 10px; }
+  #trbody .sp { font-weight:700; color:var(--accent); margin-right:6px; }
+  #trbody mark { background:var(--accent); color:#fff; padding:0 3px; border-radius:3px; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">看影片換時間</h1>
+  <p class="sub" id="sub">載入中…</p>
+  <div class="player" id="vidbox"><div id="player"></div></div>
+  <div class="audio hidden" id="audbox">
+    <audio id="aud" controls preload="metadata"></audio>
+    <div class="qweek" id="qweek"></div>
+  </div>
+  <div class="card hidden" id="trbox">
+    <div class="row"><b>📄 逐字稿</b><a href="#" id="trtoggle">收合</a></div>
+    <div id="trnote" class="sub hidden" style="margin:8px 0 0"></div>
+    <div id="trbody"></div>
+  </div>
+  <div class="card quiz hidden" id="quizbox"></div>
+  <div class="card">
+    <div class="row"><span id="msg">準備中…</span><span id="nums"></span></div>
+    <div class="bar"><i id="fill"></i></div>
+    <ul>
+      <li>只有「正在播放、而且這個分頁在最前面」的時間才算；快轉、倍速不會讓進度變快。</li>
+      <li>要看滿影片長度的 90%，並且播到結尾。看完會自動加時，可以直接關掉這個分頁。</li>
+    </ul>
+  </div>
+</main>
+<script>
+  const n = new URLSearchParams(location.search).get("n");
+  const $ = (id) => document.getElementById(id);
+  let player = null, info = null, done = false;
+  const fmt = (s) => { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+  function say(text, cls) { $("msg").textContent = text; $("msg").className = cls || ""; }
+
+  async function start() {
+    try {
+      info = await fetch("/earn/info?n=" + encodeURIComponent(n)).then(r => r.json());
+    } catch (e) { say("連不上 FocusLock，請確認程式在執行。", "warn"); return; }
+    if (!info.ok) { say(info.error, "warn"); $("sub").textContent = ""; return; }
+    if (info.lesson) return startLesson();
+    if (!info.video) { say("請回到 FocusLock 選擇影片。", "warn"); setTimeout(start, 2000); return; }
+    $("title").textContent = info.title || "看影片換時間";
+    $("sub").textContent = `看完這部影片，${info.target} 今天的額度 +${info.bonus} 分鐘。`;
+    const s = document.createElement("script");
+    s.src = "https://www.youtube.com/iframe_api";
+    s.onerror = () => say("播放器載入失敗，請重新整理這個頁面（可能剛解除封鎖，再試一次）。", "warn");
+    document.head.appendChild(s);
+  }
+
+  window.onYouTubeIframeAPIReady = () => {
+    player = new YT.Player("player", {
+      videoId: info.video,
+      playerVars: { rel: 0, playsinline: 1, modestbranding: 1, origin: location.origin },
+      events: {
+        onReady: () => say("按下播放開始計時。"),
+        onStateChange: (e) => { if (e.data === YT.PlayerState.ENDED) beat(); },
+        onError: () => say("這部影片無法播放，請回到 FocusLock 換一部。", "warn"),
+      },
+    });
+  };
+
+  // ---------------- 聽力課（BBC 6 Minute English / ELLLO）：音訊或 Vimeo 影片 + 這一課的測驗 ----------------
+  let audio = null;
+  function startLesson() {
+    const L = info.lesson;
+    document.title = `FocusLock 聽 ${L.source.split(" ")[0]} 換時間`;
+    $("title").textContent = info.title;
+    $("sub").innerHTML = `${esc(L.source)}　·　<a href="${L.url}" target="_blank" rel="noopener">原始課程頁</a><br>`
+      + `${L.media === "vimeo" ? "看" : "聽"}完整課後會出現這一課的測驗（${info.questions} 題，答對 80% 以上），通過後 ${info.target} 今天的額度 +${info.bonus} 分鐘。`;
+    if (L.question) {
+      const opts = (L.options || []).map((o, i) => `${"abc"[i]}) ${esc(o)}`).join("　");
+      $("qweek").innerHTML = `<b>本週問題（邊聽邊找答案，節目最後會公布，不計分）</b><br>${esc(L.question)}<br>${opts}`;
+    } else { $("qweek").classList.add("hidden"); }
+    renderTranscript();
+    document.querySelector(".card ul").innerHTML =
+      "<li>只要在播放就計時，可以切到別的視窗邊聽邊做事；快轉、倍速不會讓進度變快。</li>"
+      + "<li>播滿 90% 並播到結尾後，下面會出現這一課的測驗。</li>";
+    say("按下播放開始計時。");
+    if (L.media === "vimeo") {
+      // Vimeo 影片：用官方 Player API 取得播放狀態（非同步，所以先存在 player 物件裡）
+      $("vidbox").innerHTML = `<iframe id="vimeo" src="https://player.vimeo.com/video/${L.vimeo}?title=0&byline=0&portrait=0" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>`;
+      const s = document.createElement("script");
+      s.src = "https://player.vimeo.com/api/player.js";
+      s.onload = () => {
+        const v = new Vimeo.Player($("vimeo"));
+        player = { lesson: true, vimeo: v, paused: true, cur: 0, dur: 0 };
+        const poll = async () => {
+          try { [player.paused, player.cur, player.dur] = await Promise.all([v.getPaused(), v.getCurrentTime(), v.getDuration()]); } catch (e) {}
+        };
+        setInterval(poll, 1000); poll();
+        v.on("play", () => say("計時中…"));
+        v.on("ended", async () => { await poll(); beat(); });
+      };
+      s.onerror = () => startAudioOnly();     // Vimeo 載不了就改聽音檔
+      document.head.appendChild(s);
+    } else {
+      startAudioOnly();
+    }
+  }
+  function startAudioOnly() {
+    $("vidbox").classList.add("hidden");
+    $("audbox").classList.remove("hidden");
+    audio = $("aud");
+    audio.src = info.lesson.mp3;
+    audio.addEventListener("ended", beat);
+    audio.addEventListener("play", () => say("計時中…"));
+    player = { lesson: true, audio: true };
+  }
+
+  // 逐字稿：依說話者分段，重點單字標出來。測驗期間先隱藏（填空題出自逐字稿），交卷後再顯示。
+  const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  function renderTranscript() {
+    const lines = (info.lesson && info.lesson.transcript) || [];
+    if (!lines.length) return;
+    const terms = (info.lesson.terms || []).map(t => t.split("/")[0].replace(/\s*\((?:someone|something|somebody|sb|sth)\)\s*/gi, " ").trim())
+      .filter(t => t.length >= 3).sort((a, b) => b.length - a.length);
+    const rx = terms.length ? new RegExp("\\b(" + terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")).join("|") + ")\\b", "gi") : null;
+    $("trbody").innerHTML = lines.map(([sp, said]) => {
+      let t = esc(said);
+      if (rx) t = t.replace(rx, "<mark>$1</mark>");
+      return `<p>${sp ? `<span class="sp">${esc(sp)}</span>` : ""}${t}</p>`;
+    }).join("");
+    $("trbox").classList.remove("hidden");
+    $("trtoggle").onclick = (e) => {
+      e.preventDefault();
+      const hide = !$("trbody").classList.contains("hidden");
+      $("trbody").classList.toggle("hidden", hide);
+      $("trtoggle").textContent = hide ? "展開" : "收合";
+    };
+  }
+  function transcriptForQuiz(hidden) {
+    if ($("trbox").classList.contains("hidden") && !hidden) { renderTranscript(); return; }
+    $("trbody").classList.toggle("hidden", hidden);
+    $("trtoggle").classList.toggle("hidden", hidden);
+    $("trnote").classList.toggle("hidden", !hidden);
+    $("trnote").textContent = hidden ? "測驗期間先隱藏逐字稿（有些題目出自節目內容），交卷後會再顯示。" : "";
+  }
+
+  async function loadQuiz() {
+    transcriptForQuiz(true);
+    const r = await fetch("/earn/bbcquiz?n=" + encodeURIComponent(n)).then(x => x.json());
+    if (!r.ok) { say(r.error, "warn"); return; }
+    const box = $("quizbox");
+    box.classList.remove("hidden");
+    box.innerHTML = `<h2 style="margin:0">這一課的測驗</h2><p class="sub" style="margin:4px 0 0">${r.questions.length} 題，答對 80% 以上通過。</p>`
+      + r.questions.map((q, i) => `<div class="q">${i + 1}. ${q.prompt.replace(/</g, "&lt;")}</div>`
+        + q.options.map((o, k) => `<label><input type="radio" name="q${i}" value="${k}">${o.replace(/</g, "&lt;")}</label>`).join("")).join("")
+      + `<button id="submit" disabled>交卷</button><div id="result"></div>`;
+    box.addEventListener("change", () => {
+      $("submit").disabled = r.questions.some((_, i) => !box.querySelector(`input[name=q${i}]:checked`));
+    });
+    $("submit").onclick = async () => {
+      $("submit").disabled = true;
+      const answers = r.questions.map((_, i) => +((box.querySelector(`input[name=q${i}]:checked`) || {}).value ?? -1));
+      const res = await fetch("/earn/bbcsubmit", { method: "POST", body: JSON.stringify({ n, answers }) }).then(x => x.json());
+      if (!res.ok) { $("result").innerHTML = `<p class="warn">${res.error}</p>`; return; }
+      const R = res.result;
+      const wrong = R.review.filter(x => x.pick !== x.answer)
+        .map(x => `<li><b>${x.word}</b>：${x.definition || ""}</li>`).join("");
+      $("result").innerHTML = (R.passed
+        ? `<p class="ok"><b>通過！${R.correct} / ${R.total} 題，${R.target} 今天的額度 +${R.bonus} 分鐘。可以關掉這個分頁了。</b></p>`
+        : `<p class="warn"><b>${R.too_fast ? "答得太快了，這次不算。" : `答對 ${R.correct} / ${R.total} 題，需要 ${R.need} 題。`}10 分鐘後可以再試。</b></p>`)
+        + (wrong ? `<p>答錯的：</p><ul>${wrong}</ul>` : "");
+      done = true;
+      transcriptForQuiz(false);           // 交卷後逐字稿再顯示，可以對照複習
+    };
+    box.scrollIntoView({ behavior: "smooth" });
+  }
+
+  async function beat() {
+    if (!player || done) return;
+    if (!player.lesson && !player.getPlayerState) return;
+    let playing, cur, dur;
+    if (player.audio) { playing = !audio.paused && !audio.ended; cur = audio.currentTime; dur = audio.duration || 0; }
+    else if (player.vimeo) { playing = !player.paused; cur = player.cur; dur = player.dur; }
+    else { playing = player.getPlayerState() === YT.PlayerState.PLAYING; cur = player.getCurrentTime(); dur = player.getDuration(); }
+    const visible = document.visibilityState === "visible" && document.hasFocus();
+    let r;
+    try {
+      r = await fetch("/earn/hb", { method: "POST", body: JSON.stringify({
+        n, playing, visible, current: cur, duration: dur }) }).then(x => x.json());
+    } catch (e) { say("連不上 FocusLock，進度暫時沒有記錄。", "warn"); return; }
+    if (!r.ok) { say(r.error, "warn"); done = true; return; }
+    const pct = r.need ? Math.min(100, 100 * r.watched / r.need) : 0;
+    $("fill").style.width = pct + "%";
+    $("nums").textContent = `已觀看 ${fmt(r.watched)} ／ 需要 ${fmt(r.need)}`;
+    if (r.state === "quiz") {
+      done = true; $("fill").style.width = "100%";
+      say("聽完了！請完成下面的測驗。", "ok");
+      loadQuiz();
+    } else if (r.state === "done") {
+      done = true; $("fill").style.width = "100%";
+      say(`完成！${r.target} 今天的額度已經 +${r.bonus} 分鐘，可以關掉這個分頁了。`, "ok");
+    } else if (r.state === "too_short") {
+      done = true; say("這部影片太短，不能拿來換時間，請回到 FocusLock 換一部。", "warn");
+    } else if (!visible && !player.lesson) {
+      say("暫停計時：請把這個分頁放在最前面。", "warn");
+    } else if (!playing) {
+      say(player.lesson ? "暫停計時：沒有在播放。" : "暫停計時：影片沒有在播放。", "warn");
+    } else if (r.watched >= r.need) {
+      say("已經看夠了，播到結尾就完成。");
+    } else {
+      say("計時中…");
+    }
+  }
+  setInterval(beat, 5000);
+  document.addEventListener("visibilitychange", beat);
+  start();
+</script>
+</body>
+</html>

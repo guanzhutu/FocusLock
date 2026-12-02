@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+dev_data/
+*.lnk
+# 網站的商標圖示不放進公開版（介面會在第一次使用時自動下載）
+focuslock/icons/*.png

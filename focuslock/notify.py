@@ -1,0 +1,139 @@
+"""Windows 右下角通知（Toast）。在使用者的登入工作階段呼叫（桌面小幫手）。
+
+用 PowerShell 內建的 WinRT 通知 API，不需要安裝套件；失敗時改用置頂提示視窗（WTSSendMessage）。
+"""
+from __future__ import annotations
+
+import ctypes
+import os
+import subprocess
+from ctypes import wintypes
+from xml.sax.saxutils import escape
+
+CREATE_NO_WINDOW = 0x08000000
+# PowerShell 已經註冊好的 AppUserModelID，不用另外註冊就能發通知
+APP_ID = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
+
+_PS = r"""
+$ErrorActionPreference = 'Stop'
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+$xml.LoadXml($env:FL_TOAST_XML)
+$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:FL_TOAST_APP).Show($toast)
+"""
+
+
+def toast(title: str, body: str, timeout: float = 15.0) -> bool:
+    xml = ("<toast><visual><binding template='ToastGeneric'>"
+           f"<text>{escape(title)}</text><text>{escape(body)}</text>"
+           "</binding></visual><audio src='ms-winsoundevent:Notification.Reminder'/></toast>")
+    env = dict(os.environ, FL_TOAST_XML=xml, FL_TOAST_APP=APP_ID)
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                            "-Command", _PS], env=env, capture_output=True, timeout=timeout,
+                           creationflags=CREATE_NO_WINDOW)
+        return r.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def popup(title: str, body: str, seconds: int = 20) -> bool:
+    """備用：置頂提示視窗（不等待回應，seconds 秒後自動關閉）。"""
+    wts = ctypes.WinDLL("wtsapi32")
+    k32 = ctypes.WinDLL("kernel32")
+    sid = wintypes.DWORD()
+    if not k32.ProcessIdToSessionId(os.getpid(), ctypes.byref(sid)):
+        return False
+    resp = wintypes.DWORD()
+    return bool(wts.WTSSendMessageW(None, sid.value, title, len(title) * 2, body, len(body) * 2,
+                                    0x40 | 0x10000 | 0x40000, seconds, ctypes.byref(resp), False))
+
+
+THRESHOLDS = (60, 30, 10, 5)    # 剩幾分鐘時通知（額度本身小於等於這個值就略過）；另外還有「用到一半」
+
+
+def thresholds_for(minutes: int) -> list[tuple[str, float]]:
+    """這個額度要在哪些時間點通知：[(標記, 剩幾秒時)]，由大到小。「一半」和固定門檻重疊時只留一個。"""
+    half = minutes * 30.0
+    out = [("half", half)]
+    out += [(str(t), t * 60.0) for t in THRESHOLDS if t < minutes and t * 60.0 != half]
+    return sorted(out, key=lambda x: -x[1])
+
+
+class AllowanceNotifier:
+    """每日額度快用完時通知。每個門檻每天只通知一次；記錄存在檔案，小幫手重開也不會重複。"""
+
+    def __init__(self, path, today=None):
+        import json
+        from datetime import date
+        self.path = path
+        self._today = today or (lambda: date.today().isoformat())
+        self._json = json
+        try:
+            self.sent = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.sent = {}
+
+    def _mark(self, day: str, target: str, key: str) -> bool:
+        if self.sent.get("date") != day:
+            self.sent = {"date": day, "keys": []}
+        k = f"{target}|{key}"
+        if k in self.sent["keys"]:
+            return False
+        self.sent["keys"].append(k)
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(self._json.dumps(self.sent, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+        return True
+
+    def check(self, allowances, pending_sites=None, pending_apps=None, exceptions=(),
+              day: str | None = None, reset: str = "") -> list[tuple[str, str]]:
+        """allowances 是引擎狀態裡的額度（含 used / exhausted）；pending_* 是還沒回報給引擎的使用量。
+        day：引擎的「額度日」（依重置時間）；reset：重置時間（給訊息用）。"""
+        from focuslock.catalog import app_label, site_label
+        from focuslock.core import site_matches, url_is_excepted
+        day = day or self._today()
+        until = f"封鎖到 {reset} 重置" if reset and reset != "00:00" else "封鎖到午夜"
+        out = []
+        for a in allowances:
+            used = float(a.get("used", 0))
+            if a["kind"] == "site":
+                used += sum(v for h, v in (pending_sites or {}).items()
+                            if site_matches(h, a["target"]) and not url_is_excepted(h, exceptions))
+                name = site_label(a["target"]) or a["target"]
+            else:
+                used += (pending_apps or {}).get(a["target"], 0.0)
+                name = app_label(a["target"]) or a["target"]
+            bonus = int(a.get("bonus", 0))
+            limit_min = a["minutes"] + bonus           # 看影片換到的加時也算進上限
+            sfx = (f"+{bonus}" if bonus else "") + (f"r{a['resets']}" if a.get("resets") else "")   # 加時 / 額度重置券後門檻重新計算
+            left = limit_min * 60 - used
+            if a.get("exhausted"):
+                if self._mark(day, a["target"], "out" + sfx):
+                    out.append(("FocusLock 每日額度", f"{name} 今天的 {limit_min} 分鐘用完了，{until}。"))
+                continue
+            if left <= 0:
+                continue
+            crossed = [(k + sfx, sec) for k, sec in thresholds_for(limit_min) if left <= sec]
+            if crossed:
+                key, _ = min(crossed, key=lambda x: x[1])   # 一次跨過好幾個門檻時，只通知最接近的那個
+                fresh = {k: self._mark(day, a["target"], k) for k, _ in crossed}   # 比較大的門檻一起標記，避免之後補發
+                if fresh[key]:
+                    left_min = max(1, round(left / 60))
+                    if key.startswith("half"):
+                        out.append(("FocusLock 每日額度",
+                                    f"{name} 已經用了一半，今天剩 {left_min} 分鐘（額度 {limit_min} 分）。"))
+                    else:
+                        out.append(("FocusLock 每日額度", f"{name} 今天剩 {left_min} 分鐘。"))
+        return out
+
+
+def notify(title: str, body: str) -> str:
+    """先試右下角通知，不行再用提示視窗。回傳實際用的方式（"toast" / "popup" / ""）。"""
+    if toast(title, body):
+        return "toast"
+    return "popup" if popup(title, body) else ""

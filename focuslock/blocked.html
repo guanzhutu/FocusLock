@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FocusLock 封鎖中</title>
+<style>
+  :root { --bg: #f6f5f2; --fg: #1f2328; --muted: #6a6f76; --accent: #b03000; --card: #ffffff; --line: #e4e2dc; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #16181b; --fg: #e8e6e3; --muted: #9aa0a6; --accent: #ff8a5c; --card: #1f2226; --line: #2d3136; }
+  }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--fg); font-family: "Microsoft JhengHei UI", "Segoe UI", sans-serif;
+         display: grid; place-items: center; padding: 16px; box-sizing: border-box; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 40px 44px;
+          max-width: 460px; width: 100%; box-sizing: border-box; text-align: center; }
+  .lock { font-size: 44px; line-height: 1; }
+  h1 { font-size: 22px; margin: 18px 0 8px; }
+  .site { color: var(--accent); font-weight: 600; word-break: break-all; }
+  p { color: var(--muted); margin: 8px 0 0; line-height: 1.6; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="lock">🔒</div>
+    <h1><span class="site" id="site">這個網站</span> 封鎖中</h1>
+    <p>專注時間還沒結束。封鎖結束後，這個分頁會自動回到原本的頁面。</p>
+  </div>
+<script>
+  var s = new URLSearchParams(location.search).get("site");
+  if (s) { document.getElementById("site").textContent = s; document.title = "FocusLock 封鎖中：" + s; }
+</script>
+</body>
+</html>
