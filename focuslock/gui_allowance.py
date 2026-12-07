@@ -110,6 +110,7 @@ class AllowanceTab(ttk.Frame):
         self.app = app
         self.status: dict = {}
         self.edit_id = None          # 正在編輯的方案
+        self._seen_active = None     # 上次看到的「今天的方案」：一變（重置、臨時切換）就跟著切過去
         self._last = None
         self.pending: dict = {}      # (kind, target) -> 新分鐘數：在列表裡直接改、按「儲存變更」才送出
         self._editor = None          # 正在輸入分鐘數的 Spinbox
@@ -240,8 +241,17 @@ class AllowanceTab(ttk.Frame):
         self.status = st
         profs = self.profiles()
         names = [p["name"] for p in profs]
+        active_id = st.get("active_profile")
         if self.edit_id is None or not self.profile(self.edit_id):
-            self.edit_id = st.get("active_profile") or (profs[0]["id"] if profs else None)
+            self.edit_id = active_id or (profs[0]["id"] if profs else None)
+            self._seen_active = active_id
+        elif active_id != self._seen_active:
+            # 今天的方案換了（例如 07:00 重置從 Weekday 變 Weekend）→ 畫面跟著切到今天的方案。
+            # 正在改分鐘（有還沒儲存的變更）時先不切，等儲存或放棄之後再切。
+            if not self.pending and self._editor is None:
+                self.edit_id = active_id or self.edit_id
+                self._seen_active = active_id
+                self._last = None
         for cmb in (self.cmb_edit, self.cmb_weekday, self.cmb_weekend):
             if list(cmb["values"]) != names:
                 cmb["values"] = names
