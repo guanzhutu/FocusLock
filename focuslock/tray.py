@@ -146,7 +146,8 @@ def open_gui(action: str = "open") -> None:
 class Tray:
     MENU = {1: "open", 2: "earn", 3: "atoken", 4: "usage"}
 
-    def __init__(self):
+    def __init__(self, overlay=None):
+        self.overlay = overlay                 # 浮動小計時器（選單可以開關）
         self.status: dict | None = None
         self.enforcing = None
         self.hwnd = None
@@ -239,6 +240,10 @@ class Tray:
         left = (st or {}).get("allowance_tokens_left", 0)
         items.append((3, f"🎟 使用額度券…（本週剩 {left} 張）" if out else "🎟 額度券（目前沒有用完的額度）", bool(st) and out))
         items.append((4, "📊 使用時間", True))
+        ov = getattr(self, "overlay", None)
+        if ov is not None:
+            items.append((-1, "", False))
+            items.append((5, ("✓ " if ov.enabled else "　") + "浮動計時器（右下角剩餘時間）", True))
         return items
 
     def _menu(self) -> None:
@@ -256,3 +261,6 @@ class Tray:
         u32.DestroyMenu(m)
         if cmd in self.MENU:
             open_gui(self.MENU[cmd])
+        elif cmd == 5 and self.overlay is not None:
+            self.overlay.set_enabled(not self.overlay.enabled)
+            log.info("浮動計時器：%s", "開" if self.overlay.enabled else "關")

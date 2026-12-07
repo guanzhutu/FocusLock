@@ -317,14 +317,23 @@ class Agent:
         self.track_site = ""
         self.track_url_at = float("-inf")
         self.app_names: dict[str, str] = {}
+        # 浮動小計時器：引擎上次給的額度狀態 + 已經回報、但引擎狀態還沒反映的使用量
+        self.allowances: list[dict] = []
+        self.unconfirmed_sites: dict[str, float] = {}
+        self.unconfirmed_apps: dict[str, float] = {}
+        self.overlay = None
         self.tray = None
-        try:
-            if not tray:
-                raise RuntimeError("停用")
-            from focuslock.tray import Tray
-            self.tray = Tray()           # 系統匣圖示（失敗也不影響封鎖）
-        except Exception as e:
-            log.info("系統匣圖示無法啟動：%s", e)
+        if tray:
+            try:
+                from focuslock.overlay import Overlay
+                self.overlay = Overlay()
+            except Exception as e:
+                log.info("浮動計時器無法啟動：%s", e)
+            try:
+                from focuslock.tray import Tray
+                self.tray = Tray(self.overlay)   # 系統匣圖示（失敗也不影響封鎖）
+            except Exception as e:
+                log.info("系統匣圖示無法啟動：%s", e)
 
     def track(self, now: float) -> None:
         """記錄這一刻的前景程式（和瀏覽器網域）的使用時間。"""
@@ -352,6 +361,27 @@ class Agent:
                 self.delta_sites[site] = self.delta_sites.get(site, 0.0) + counted
         if now - self.last_report >= REPORT_EVERY and (self.delta_apps or self.delta_sites):
             self.report_usage(now)
+        self.update_overlay(fg, exe, site)
+
+    def update_overlay(self, fg, exe: str, site: str) -> None:
+        """前景是有額度的網站 / 程式 → 右下角顯示剩餘時間（每秒更新，不用等每 15 秒的回報）。"""
+        ov = self.overlay
+        if not ov:
+            return
+        if not ov.enabled or not fg:
+            ov.hide()
+            return
+        from focuslock.overlay import timer_text
+        es, ea = dict(self.unconfirmed_sites), dict(self.unconfirmed_apps)
+        for k, v in self.delta_sites.items():
+            es[k] = es.get(k, 0.0) + v
+        for k, v in self.delta_apps.items():
+            ea[k] = ea.get(k, 0.0) + v
+        res = timer_text(exe, site, self.allowances, es, ea, self.exceptions)
+        if res:
+            ov.show(res[0], res[1], fg)
+        else:
+            ov.hide()
 
     def report_usage(self, now: float) -> None:
         """把這段時間的使用量增量回報給引擎（給每日額度用）。引擎沒回應就留到下次一起送。"""
@@ -363,6 +393,10 @@ class Agent:
             self.delta_sites = {k: min(v, 110.0) for k, v in self.delta_sites.items()}
             self.delta_apps = {k: min(v, 110.0) for k, v in self.delta_apps.items()}
             return
+        for k, v in self.delta_sites.items():          # 引擎下次回狀態前，計時器先自己算進去
+            self.unconfirmed_sites[k] = self.unconfirmed_sites.get(k, 0.0) + v
+        for k, v in self.delta_apps.items():
+            self.unconfirmed_apps[k] = self.unconfirmed_apps.get(k, 0.0) + v
         self.delta_sites, self.delta_apps = {}, {}
 
     def poll_status(self) -> bool:
@@ -374,6 +408,8 @@ class Agent:
             return False
         if self.tray:
             self.tray.update(st)
+        self.allowances = list(st.get("allowances", []))     # 這份狀態已經包含之前回報的使用量
+        self.unconfirmed_sites, self.unconfirmed_apps = {}, {}
         was_locked, old_sites, old_kws = self.locked, self.sites, self.keywords
         self.sites = list(st.get("active_sites", st.get("sites", [])))
         self.keywords = list(st.get("active_keywords", []))
