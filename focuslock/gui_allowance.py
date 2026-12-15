@@ -22,6 +22,14 @@ WARN = "#b03000"
 OK = "#2a7a2a"
 
 
+def clock(sec: float) -> str:
+    """倒數用：8:42、1:05:20。"""
+    sec = max(0, int(sec))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
 def mins(sec: float) -> str:
     m = int(sec // 60)
     return f"{m // 60} 小時 {m % 60} 分" if m >= 60 else f"{m} 分"
@@ -297,7 +305,7 @@ class AllowanceTab(ttk.Frame):
             return
         self.pending = {k: v for k, v in self.pending.items() if any((a["kind"], a["target"]) == k for a in items)}
         snap = (self.edit_id, active, [(a["target"], a["minutes"]) for a in items], tuple(sorted(self.pending.items())),
-                [(a["target"], a["minutes"], int(a.get("used", 0) // 60), a.get("exhausted")) for a in eff.values()])
+                [(a["target"], a["minutes"], int(a.get("used", 0)), a.get("exhausted")) for a in eff.values()])
         if snap == self._last:
             return
         self._last = snap
@@ -326,7 +334,7 @@ class AllowanceTab(ttk.Frame):
                 else:
                     left = limit - used
                     # 不到 1 分鐘時顯示秒數，免得看起來像「剩 0 分卻沒封鎖」
-                    state, tags = (f"剩 {mins(left)}" if left >= 60 else f"剩 {int(left)} 秒"), ()
+                    state, tags = f"剩 {clock(left)}", ()           # 每秒倒數，例如「剩 8:42」
                 vals = (kind, mcell, f"{mins(used)} / {int(limit // 60)} 分{extra}", state)
             if new is not None:
                 tags = ("changed",)

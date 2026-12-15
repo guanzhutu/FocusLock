@@ -45,6 +45,19 @@ class NotifierTest(unittest.TestCase):
         out[0]["resets"] = 1
         self.assertEqual(len(self.bodies(out)), 1)                        # 第二次用完也會通知
 
+    def test_last_ten_minutes_left_to_floating_timer(self):
+        q = {"quiet_below": 600}                                          # 浮動計時器開著
+        a = lambda used: yt(used, minutes=60)                             # 提醒：剩 30 / 15 / 5 分
+        self.assertEqual(self.bodies(a(30), **q), ["YouTube 已經用了一半，今天剩 30 分鐘（額度 60 分）。"])
+        self.assertEqual(self.bodies(a(45), **q), ["YouTube 今天剩 15 分鐘（剩 25%）。"])   # 還多於 10 分 → 照常
+        self.assertEqual(self.bodies(a(55), **q), [])                     # 剩 5 分：交給計時器，不跳通知
+        self.assertEqual(self.bodies(a(56)), [])                          # 已經標記過，之後也不補發
+        self.assertEqual(self.bodies(yt(60, minutes=60, exhausted=True), **q),
+                         ["YouTube 今天的 60 分鐘用完了，封鎖到午夜。"])   # 用完的通知照常
+
+    def test_timer_off_keeps_last_reminders(self):
+        self.assertEqual(self.bodies(yt(55, minutes=60), quiet_below=0), ["YouTube 今天剩 5 分鐘。"])
+
     def test_thresholds_once_each(self):
         self.assertEqual(self.bodies(yt(10)), [])
         self.assertEqual(self.bodies(yt(15)), ["YouTube 已經用了一半，今天剩 15 分鐘（額度 30 分）。"])

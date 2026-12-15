@@ -168,14 +168,21 @@ class AgentSim(unittest.TestCase):
         self.run_for(3)
         self.assertEqual(self.d.back, [1])                     # a.com 的清單結束 → 只放 a.com
 
-    def test_usage_reported_every_15s(self):
+    def test_usage_reported_every_second(self):
         self.d.set(1, "youtube.com/watch", "YouTube - Google Chrome"); self.d.fg = 1
         self.counted = 1.0
         self.run_for(20, dt=1.0)
-        self.assertEqual(len(self.reports), 2)                 # 0 秒和 15 秒各一次
+        self.assertGreaterEqual(len(self.reports), 19)         # 每秒一次 → 介面的狀態欄每秒倒數
+        self.assertTrue(all(sum(r["apps"].values()) <= 1.0 for r in self.reports))   # 每次只送這一秒的增量
         total = sum(sum(r["apps"].values()) for r in self.reports)
-        self.assertAlmostEqual(total, 16, delta=1)
+        self.assertAlmostEqual(total, 20, delta=1)
         self.assertIn("youtube.com", self.reports[-1]["sites"])
+
+    def test_nothing_sent_when_nothing_counted(self):
+        self.d.set(1, "youtube.com/watch", "YouTube - Google Chrome"); self.d.fg = 1
+        self.counted = 0.0                                     # 閒置 / 鎖定畫面：沒有增量就不送
+        self.run_for(10, dt=1.0)
+        self.assertEqual(self.reports, [])
 
 
 class Helpers(unittest.TestCase):

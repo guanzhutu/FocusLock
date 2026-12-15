@@ -1,4 +1,5 @@
-"""浮動小計時器（由小幫手 agent.py 執行）：前景是有每日額度的網站 / 程式時，在螢幕右下角顯示「YouTube 剩 8:42」。
+"""浮動小計時器（由小幫手 agent.py 執行）：前景是有每日額度的網站 / 程式、而且剩 10 分鐘以內時，
+在螢幕右下角顯示「YouTube 剩 8:42」。
 
 - 永遠在最上層、半透明、滑鼠點擊會穿過去、不搶焦點、不出現在工作列
 - 剩 5 分鐘以內變紅色
@@ -16,7 +17,8 @@ from pathlib import Path
 
 log = logging.getLogger("focuslock.agent")
 
-WARN_SECONDS = 5 * 60
+SHOW_SECONDS = 10 * 60          # 剩這麼多以內才出現（平常不打擾）
+WARN_SECONDS = 5 * 60           # 剩這麼多以內變紅色
 
 
 # ---------------------------------------------------------------- 要顯示什麼（不需要視窗，方便測試）
@@ -50,7 +52,7 @@ def timer_text(exe: str, site: str, allowances, extra_sites=None, extra_apps=Non
         left = a.get("limit", a["minutes"] * 60) - a.get("used", 0) - extra
         if best is None or left < best[0]:          # 網站和瀏覽器程式都有額度時，顯示比較快用完的
             best = (left, name)
-    if best is None:
+    if best is None or best[0] > SHOW_SECONDS:
         return None
     left, name = best
     return f"{name}　剩 {fmt_left(left)}", left <= WARN_SECONDS

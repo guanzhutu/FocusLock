@@ -35,7 +35,7 @@ PERIODIC = 5.0         # 封鎖中前景是瀏覽器時的補檢查間隔（同�
 RETRY = 3.0            # 導到封鎖頁沒成功就每 3 秒重試
 TRACK_EVERY = 1.0      # 沒封鎖時，記錄使用時間的間隔
 SITE_REREAD = 10.0     # 前景是瀏覽器時，至少每 10 秒重讀一次網址（同分頁內換網站）
-REPORT_EVERY = 15.0    # 每 15 秒把使用量增量回報給引擎（每日額度）
+REPORT_EVERY = 1.0     # 每秒把使用量增量回報給引擎（每日額度；只是本機一個小請求，引擎不寫檔）
 
 log = logging.getLogger("focuslock.agent")
 u32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -363,8 +363,15 @@ class Agent:
             self.report_usage(now)
         self.update_overlay(fg, exe, site)
 
+    def quiet_below(self) -> float:
+        """浮動計時器開著時，最後 10 分鐘交給計時器倒數，不再跳提醒通知（用完的通知照常）。"""
+        if self.overlay and self.overlay.enabled:
+            from focuslock.overlay import SHOW_SECONDS
+            return float(SHOW_SECONDS)
+        return 0.0
+
     def update_overlay(self, fg, exe: str, site: str) -> None:
-        """前景是有額度的網站 / 程式 → 右下角顯示剩餘時間（每秒更新，不用等每 15 秒的回報）。"""
+        """前景是有額度的網站 / 程式 → 右下角顯示剩餘時間（每秒更新，連還沒回報的秒數也算進去）。"""
         ov = self.overlay
         if not ov:
             return
@@ -417,7 +424,8 @@ class Agent:
         # 每日額度快用完 / 用完 → 右下角通知（背景執行，不拖慢封鎖）
         for title, body in self.allow_notifier.check(st.get("allowances", []), self.delta_sites,
                                                      self.delta_apps, self.exceptions,
-                                                     day=st.get("allowance_day"), reset=st.get("allowance_reset", "")):
+                                                     day=st.get("allowance_day"), reset=st.get("allowance_reset", ""),
+                                                     quiet_below=self.quiet_below()):
             log.info("通知：%s", body)
             threading.Thread(target=notify, args=(title, body), daemon=True).start()
         self.locked = bool(st.get("enforcing", st.get("locked"))) and bool(self.sites or self.keywords)

@@ -96,6 +96,82 @@ class MultiList(unittest.TestCase):
             self.c.start(seconds=60, lists=[empty])
 
 
+class OneOffReservation(unittest.TestCase):
+    """預定封鎖：例如明天 13:00–16:00 做報告（測試時間：11/23 週一 10:00）。"""
+
+    def setUp(self):
+        self.c, self.clk = make(sites=["ptt.cc"])
+        self.work = self.c.save_list(None, "報告", ["youtube.com"], [], [])
+        self.sc = {"date": "2026-11-24", "start": "13:00", "end": "16:00", "list": self.work}
+
+    def test_blocks_only_that_window_then_disappears(self):
+        self.c.add_schedule(self.sc)
+        self.assertFalse(self.c.locked)
+        tomorrow_13 = datetime(2026, 11, 24, 13, 0).timestamp()
+        self.assertAlmostEqual(self.c.next_schedule_start(), tomorrow_13, delta=1)
+        go(self.c, self.clk, tomorrow_13 - self.clk.wall_t + 5)              # 明天 13:00
+        self.assertEqual(self.c.locked_lists(), [self.work])
+        self.assertIn("定時 11/24（二） 13:00–16:00：報告", self.c.reasons())
+        with self.assertRaises(RuleError):
+            self.c.set_schedules([])                                    # 進行中不能刪
+        go(self.c, self.clk, 3 * 3600)                                  # 16:00 之後
+        self.assertFalse(self.c.locked)
+        self.assertEqual(self.c.s.schedules, [])                        # 結束後自動刪掉
+        go(self.c, self.clk, 7 * 86400)
+        self.assertFalse(self.c.locked)                                 # 只有那一天，下週不會再鎖
+
+    def test_cancel_needs_unlock_ticket(self):
+        self.c.add_schedule(self.sc)
+        with self.assertRaises(RuleError):
+            self.c.set_schedules([])                                    # 直接刪不行，要用解鎖券
+        self.assertEqual(self.c.unlock_tokens_left(), 3)
+        self.c.cancel_reservation(self.sc)
+        self.assertEqual(self.c.s.schedules, [])
+        self.assertEqual(self.c.unlock_tokens_left(), 2)
+        self.assertEqual(self.c.tokens_left(), 2)                       # 一般重置券沒動（測試設定每週 2 張）
+
+    def test_reschedule_is_cancel_then_add(self):
+        self.c.add_schedule(self.sc)
+        self.c.cancel_reservation(self.sc)
+        self.c.add_schedule(dict(self.sc, start="14:00", end="17:00"))  # 新增不用券
+        self.assertEqual([s["start"] for s in self.c.s.schedules], ["14:00"])
+
+    def test_unlock_tickets_three_per_week_and_not_while_running(self):
+        for d in ("2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"):
+            self.c.add_schedule(dict(self.sc, date=d))
+        for d in ("2026-11-24", "2026-11-25", "2026-11-26"):
+            self.c.cancel_reservation(dict(self.sc, date=d))
+        with self.assertRaises(RuleError):
+            self.c.cancel_reservation(dict(self.sc, date="2026-11-27"))  # 本週用完 → 照計畫封鎖
+        go(self.c, self.clk, datetime(2026, 11, 30, 9, 0).timestamp() - self.clk.wall_t)   # 下週一補充
+        self.assertEqual(self.c.unlock_tokens_left(), 3)
+        self.c.add_schedule(dict(self.sc, date="2026-11-30", start="09:00", end="12:00"))
+        go(self.c, self.clk, 60)
+        with self.assertRaises(RuleError):
+            self.c.cancel_reservation(dict(self.sc, date="2026-11-30", start="09:00", end="12:00"))   # 已經開始
+        self.assertEqual(self.c.unlock_tokens_left(), 3)
+
+    def test_weekly_schedules_unaffected(self):
+        self.c.set_schedules([{"days": [5], "start": "20:00", "end": "21:00", "list": self.work}])
+        self.c.set_schedules([])                                        # 每週固定的照舊（沒在鎖就能刪）
+
+    def test_past_and_duplicate_rejected(self):
+        with self.assertRaises(RuleError):
+            self.c.add_schedule(dict(self.sc, date="2026-11-23", start="08:00", end="09:00"))   # 今天早上已經過了
+        self.c.add_schedule(dict(self.sc, date="2026-11-23", start="09:00", end="11:00"))      # 進行中的可以加
+        self.assertEqual(self.c.locked_lists(), [self.work])
+        self.c.add_schedule(self.sc)
+        with self.assertRaises(RuleError):
+            self.c.add_schedule(self.sc)
+
+    def test_overnight_and_token(self):
+        self.c.add_schedule(dict(self.sc, start="23:00", end="01:00"))
+        go(self.c, self.clk, datetime(2026, 11, 25, 0, 30).timestamp() - self.clk.wall_t)   # 隔天 00:30 還在鎖
+        self.assertTrue(self.c.locked)
+        self.c.use_token()                                              # 重置券跳過這一段
+        self.assertFalse(self.c.locked)
+
+
 class Keywords(unittest.TestCase):
     def test_matching(self):
         kw = normalize_keyword("https://www.YouTube.com/shorts/")

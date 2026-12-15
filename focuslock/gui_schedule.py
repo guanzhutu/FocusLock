@@ -1,4 +1,4 @@
-"""FocusLock 介面的「定時封鎖」分頁：每週固定時段自動封鎖。
+"""FocusLock 介面的「定時封鎖」分頁：每週固定時段，或特定日期（可以一次選好幾天）自動封鎖。
 
 新增 / 刪除只會改「草稿」，要按「儲存變更」並在確認視窗按「確定」才會真的送給引擎，避免誤觸。
 每個定時可以選要套用哪一份封鎖清單。
@@ -16,8 +16,14 @@ MUTED = "#6a6f76"
 WARN = "#b03000"
 
 
+def _ended(sc: dict) -> bool:
+    """特定日期的時段是不是已經結束了。"""
+    from focuslock.core import oneoff_end
+    return oneoff_end(sc) <= time.time()
+
+
 def key(sc: dict) -> tuple:
-    return (tuple(sc["days"]), sc["start"], sc["end"], sc.get("list", "default"))
+    return (sc.get("date") or tuple(sc.get("days", [])), sc["start"], sc["end"], sc.get("list", "default"))
 
 
 class ScheduleTab(ttk.Frame):
@@ -41,10 +47,12 @@ class ScheduleTab(ttk.Frame):
 
     # ------------------------------------------------------------ 版面
     def _build(self):
-        ttk.Label(self, text="每週固定時段自動封鎖", font=(FONT, 12, "bold")).pack(anchor="w", padx=12, pady=(12, 0))
+        ttk.Label(self, text="定時封鎖：每週固定時段或特定日期", font=(FONT, 12, "bold")).pack(anchor="w", padx=12, pady=(12, 0))
         ttk.Label(self, foreground=MUTED, justify="left", wraplength=660,
                   text="時間一到，就會自動封鎖選定清單中的網站、程式與關鍵字，和倒數封鎖一樣不能提前關閉。\n"
-                       "新增或刪除後要按「儲存變更」才會生效。鎖定中的清單，它的定時不能刪除。").pack(anchor="w", padx=12)
+                       "特定日期的預定儲存後，要用解鎖券（每週 3 張）才能取消或改時間，結束後自動消失。\n"
+                       "新增或刪除後要按「儲存變更」才會生效；鎖定中的清單，它的定時不能刪除。"
+                  ).pack(anchor="w", padx=12)
 
         box = ttk.Frame(self)
         box.pack(fill="both", expand=True, padx=12, pady=10)
@@ -66,6 +74,8 @@ class ScheduleTab(ttk.Frame):
         self.btn_del.pack(side="left", padx=6)
         self.lbl_next = ttk.Label(row1, text="", foreground=MUTED)
         self.lbl_next.pack(side="right")
+        self.lbl_unlock = ttk.Label(row1, text="", foreground=MUTED)
+        self.lbl_unlock.pack(side="right", padx=(0, 16))
 
         row2 = ttk.Frame(self)
         row2.pack(fill="x", padx=12, pady=(10, 12))
@@ -92,6 +102,9 @@ class ScheduleTab(ttk.Frame):
         elif seen != self._last_seen:
             self._refresh_rows()
         self._last_seen = seen
+        # 舊版引擎沒有解鎖券：不要顯示成 0/3 讓人誤會
+        self.lbl_unlock.config(text=f"解鎖券 {st['unlock_tokens_left']}/{st.get('unlock_tokens_per_week', 3)}"
+                               if "unlock_tokens_left" in st else "")
         nxt = st.get("next_schedule_wall", 0)
         if nxt:
             t = time.localtime(nxt)
@@ -133,6 +146,11 @@ class ScheduleTab(ttk.Frame):
         if kind == "n":
             self.btn_del.config(text="移除這筆新增")
             self.btn_del.state(["!disabled"])
+        elif kind == "s" and idx < len(self.saved) and self._reserved(self.saved[idx]):
+            sc = self.saved[idx]
+            running = self._running(sc)
+            self.btn_del.config(text="進行中（只能用重置券）" if running else "用解鎖券取消…")
+            self.btn_del.state(["disabled"] if running else ["!disabled"])
         elif kind == "s" and idx < len(self.saved):
             sc = self.saved[idx]
             marked = key(sc) in self.removed
@@ -151,8 +169,43 @@ class ScheduleTab(ttk.Frame):
             self.lbl_hint.config(text="")
 
     # ------------------------------------------------------------ 草稿操作
+    @staticmethod
+    def _reserved(sc: dict) -> bool:
+        """特定日期、還沒結束的預定（取消要用解鎖券）。"""
+        return bool(sc.get("date")) and not _ended(sc)
+
+    @staticmethod
+    def _running(sc: dict) -> bool:
+        from focuslock.core import oneoff_window
+        st, en = oneoff_window(sc)
+        return st <= time.time() < en
+
+    def cancel_with_token(self, sc: dict):
+        st = self.status
+        left = st.get("unlock_tokens_left", 0)
+        d = describe_schedule(sc)
+        if left <= 0:
+            messagebox.showinfo("解鎖券", f"本週的解鎖券用完了（下週一補充）。\n\n「{d}」會照計畫封鎖。", parent=self)
+            return
+        if not messagebox.askyesno("用解鎖券取消預定",
+                                   f"取消預定封鎖「{d}」（{self._lname(sc)}）？\n\n"
+                                   f"會用掉 1 張解鎖券（本週剩 {left} 張）。\n"
+                                   "想改時間的話，取消後再新增新的時段就好（新增不用券）。", parent=self):
+            return
+        r = self.app.call({"cmd": "cancel_reservation", "schedule": sc})
+        if not (r and r.get("ok")):
+            return
+        self.update_status(r)
+        if messagebox.askyesno("解鎖券", f"已取消「{d}」，本週剩 {r.get('unlock_tokens_left', 0)} 張解鎖券。\n\n"
+                                       "要幫這一天排新的時間嗎？", parent=self):
+            self.add_dialog(preset=sc)
+
     def toggle_delete(self):
         kind, idx = self._selected()
+        if kind == "s" and idx < len(self.saved) and self._reserved(self.saved[idx]):
+            if not self._running(self.saved[idx]):
+                self.cancel_with_token(self.saved[idx])
+            return
         if kind == "n":
             self.new.pop(idx)
         elif kind == "s":
@@ -181,8 +234,10 @@ class ScheduleTab(ttk.Frame):
         if self.removed:
             lines.append("刪除：")
             lines += [f"　－ {describe_schedule(s)}（{self._lname(s)}）" for s in self.saved if key(s) in self.removed]
-        lines += ["", "儲存後，時間一到就會自動封鎖，期間無法關閉（只能用重置券）。",
-                  "鎖定中的清單不能刪除定時。確定要儲存嗎？"]
+        lines += ["", "儲存後，時間一到就會自動封鎖，期間無法關閉（只能用重置券）。"]
+        if any(s.get("date") for s in self.new):
+            lines.append("特定日期的預定儲存後，要用解鎖券才能取消或改時間。")
+        lines.append("鎖定中的清單不能刪除定時。確定要儲存嗎？")
         if not messagebox.askyesno("確認儲存定時封鎖", "\n".join(lines), parent=self):
             return False
         final = [s for s in self.saved if key(s) not in self.removed] + self.new
@@ -194,7 +249,8 @@ class ScheduleTab(ttk.Frame):
             return True
         return False
 
-    def add_dialog(self):
+    def add_dialog(self, preset: dict | None = None):
+        """preset：用解鎖券取消後「改時間」時，預先選好那一天、原本的時間和清單。"""
         lists = self.status.get("lists", [])
         if not lists:
             return
@@ -206,18 +262,27 @@ class ScheduleTab(ttk.Frame):
 
         ttk.Label(win, text="封鎖哪一份清單", font=(FONT, 10, "bold")).grid(row=0, column=0, sticky="w", padx=16, pady=(14, 4))
         cmb = ttk.Combobox(win, state="readonly", values=[x["name"] for x in lists], width=24)
-        cur = next((x for x in lists if x["id"] == getattr(self.app, "cur_list", "")), lists[0])
+        want = preset["list"] if preset else getattr(self.app, "cur_list", "")
+        cur = next((x for x in lists if x["id"] == want), lists[0])
         cmb.set(cur["name"])
         cmb.grid(row=1, column=0, sticky="w", padx=16)
 
-        ttk.Label(win, text="哪幾天", font=(FONT, 10, "bold")).grid(row=2, column=0, sticky="w", padx=16, pady=(14, 4))
-        days_f = ttk.Frame(win)
-        days_f.grid(row=3, column=0, sticky="w", padx=16)
+        head = ttk.Frame(win)
+        head.grid(row=2, column=0, sticky="w", padx=16, pady=(14, 4))
+        ttk.Label(head, text="哪幾天", font=(FONT, 10, "bold")).pack(side="left", padx=(0, 12))
+        mode = tk.StringVar(value="weekly")
+        for text, val in (("每週固定", "weekly"), ("特定日期（可複選）", "dates")):
+            ttk.Radiobutton(head, text=text, value=val, variable=mode, command=lambda: switch()).pack(side="left", padx=(0, 10))
+
+        # 每週固定
+        weekly = ttk.Frame(win)
+        days_f = ttk.Frame(weekly)
+        days_f.pack(anchor="w")
         day_vars = [tk.BooleanVar(value=i < 5) for i in range(7)]
         for i, v in enumerate(day_vars):
             ttk.Checkbutton(days_f, text=WEEKDAY_NAMES[i], variable=v, command=lambda: preview()).pack(side="left", padx=(0, 6))
-        quick = ttk.Frame(win)
-        quick.grid(row=4, column=0, sticky="w", padx=16, pady=(4, 0))
+        quick = ttk.Frame(weekly)
+        quick.pack(anchor="w", pady=(4, 0))
 
         def set_days(idx):
             for i, v in enumerate(day_vars):
@@ -226,10 +291,36 @@ class ScheduleTab(ttk.Frame):
         for label, idx in (("平日", range(5)), ("週末", (5, 6)), ("每天", range(7))):
             ttk.Button(quick, text=label, width=6, command=lambda idx=idx: set_days(set(idx))).pack(side="left", padx=(0, 6))
 
+        # 特定日期：從這週一開始的 5 週月曆，今天以前不能選
+        from datetime import date, timedelta
+        dates = ttk.Frame(win)
+        today = date.today()
+        first = today - timedelta(days=today.weekday())
+        date_vars: dict = {}
+        for c, name in enumerate(WEEKDAY_NAMES):
+            ttk.Label(dates, text=name, foreground=MUTED).grid(row=0, column=c, padx=2)
+        for i in range(35):
+            d = first + timedelta(days=i)
+            v = tk.BooleanVar(value=False)
+            label = f"{d.month}/{d.day}" + (" 今天" if d == today else "")
+            cb = ttk.Checkbutton(dates, text=label, variable=v, command=lambda: preview(), width=9)
+            cb.grid(row=1 + i // 7, column=i % 7, sticky="w", padx=2, pady=1)
+            if d < today:
+                cb.state(["disabled"])
+            else:
+                date_vars[d] = v
+
+        def switch():
+            weekly.grid_forget()
+            dates.grid_forget()
+            (weekly if mode.get() == "weekly" else dates).grid(row=3, column=0, rowspan=2, sticky="w", padx=16)
+            preview()
+
         ttk.Label(win, text="時間", font=(FONT, 10, "bold")).grid(row=5, column=0, sticky="w", padx=16, pady=(14, 4))
         tf = ttk.Frame(win)
         tf.grid(row=6, column=0, sticky="w", padx=16)
-        sh, sm, eh, em = (tk.StringVar(value=v) for v in ("09", "00", "16", "00"))
+        t0 = (preset["start"].split(":") + preset["end"].split(":")) if preset else ("09", "00", "16", "00")
+        sh, sm, eh, em = (tk.StringVar(value=v) for v in t0)
 
         def spin(var, top):
             return ttk.Spinbox(tf, from_=0, to=top, width=3, textvariable=var, format="%02.0f",
@@ -244,6 +335,7 @@ class ScheduleTab(ttk.Frame):
             row=8, column=0, sticky="w", padx=16, pady=(4, 0))
 
         def build():
+            """回傳要新增的定時（list）；時間格式不對回 None。特定日期：每個勾選的日期一筆。"""
             try:
                 h1, m1, h2, m2 = int(sh.get()), int(sm.get()), int(eh.get()), int(em.get())
             except ValueError:
@@ -251,37 +343,56 @@ class ScheduleTab(ttk.Frame):
             if not (0 <= h1 <= 23 and 0 <= h2 <= 23 and 0 <= m1 <= 59 and 0 <= m2 <= 59):
                 return None
             lst = next((x for x in lists if x["name"] == cmb.get()), lists[0])
-            return {"days": [i for i, v in enumerate(day_vars) if v.get()],
-                    "start": f"{h1:02d}:{m1:02d}", "end": f"{h2:02d}:{m2:02d}", "list": lst["id"]}
+            base = {"start": f"{h1:02d}:{m1:02d}", "end": f"{h2:02d}:{m2:02d}", "list": lst["id"]}
+            if mode.get() == "weekly":
+                return [dict(base, days=[i for i, v in enumerate(day_vars) if v.get()])]
+            return [dict(base, date=d.isoformat()) for d, v in sorted(date_vars.items()) if v.get()]
 
-        def problem(sc):
-            if not sc:
+        def problem(scs):
+            if scs is None:
                 return "時間請輸入 00:00～23:59"
-            if not sc["days"]:
+            if not scs or (mode.get() == "weekly" and not scs[0]["days"]):
                 return "請至少選一天"
-            if sc["start"] == sc["end"]:
+            if scs[0]["start"] == scs[0]["end"]:
                 return "開始和結束時間不能一樣"
-            if key(sc) in {key(s) for s in self.saved + self.new}:
-                return "清單裡已經有這個時段了"
+            have = {key(s) for s in self.saved + self.new}
+            dup = [s for s in scs if key(s) in have]
+            if dup:
+                return "清單裡已經有這個時段了：" + "、".join(describe_schedule(s) for s in dup[:3])
+            past = [s for s in scs if s.get("date") and _ended(s)]
+            if past:
+                return "這個時段今天已經過了：" + describe_schedule(past[0])
             return ""
 
         def preview():
-            sc = build()
-            p = problem(sc)
-            lbl_prev.config(text=p or f"將會在：{describe_schedule(sc)} 自動封鎖「{cmb.get()}」",
-                            foreground=WARN if p else MUTED)
+            scs = build()
+            p = problem(scs)
+            if p:
+                lbl_prev.config(text=p, foreground=WARN)
+                return
+            if len(scs) == 1:
+                txt = f"將會在：{describe_schedule(scs[0])} 自動封鎖「{cmb.get()}」"
+            else:
+                txt = f"將會在 {len(scs)} 天的 {scs[0]['start']}–{scs[0]['end']} 自動封鎖「{cmb.get()}」：" + \
+                      "、".join(describe_schedule(s).split(" ")[0] for s in scs[:6]) + ("…" if len(scs) > 6 else "")
+            lbl_prev.config(text=txt, foreground=MUTED)
         for var in (sh, sm, eh, em):
             var.trace_add("write", lambda *a: preview())
         cmb.bind("<<ComboboxSelected>>", lambda e: preview())
-        preview()
+        lbl_prev.config(wraplength=520, justify="left")
+        if preset and preset.get("date"):
+            mode.set("dates")
+            for d, v in date_vars.items():
+                v.set(d.isoformat() == preset["date"])
+        switch()
 
         def add():
-            sc = build()
-            p = problem(sc)
+            scs = build()
+            p = problem(scs)
             if p:
                 messagebox.showwarning("新增定時", p, parent=win)
                 return
-            self.new.append(sc)
+            self.new.extend(scs)
             self._refresh_rows()
             self._update_buttons()
             win.destroy()

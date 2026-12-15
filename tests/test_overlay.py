@@ -20,6 +20,12 @@ class TimerText(unittest.TestCase):
     def test_site_in_front(self):
         self.assertEqual(O.timer_text("chrome.exe", "m.youtube.com", [YT, FB]), ("YouTube　剩 8:42", False))
 
+    def test_only_last_ten_minutes(self):
+        self.assertIsNone(O.timer_text("chrome.exe", "facebook.com", [FB]))           # 還剩 30 分 → 不顯示
+        self.assertEqual(O.timer_text("chrome.exe", "facebook.com", [dict(FB, used=20 * 60)])[0],
+                         "Facebook　剩 10:00")                                       # 剩 10 分 → 出現
+        self.assertIsNone(O.timer_text("chrome.exe", "facebook.com", [dict(FB, used=20 * 60 - 1)]))
+
     def test_unrelated_window_hidden(self):
         self.assertIsNone(O.timer_text("winword.exe", "", [YT, FB]))
         self.assertIsNone(O.timer_text("chrome.exe", "docs.google.com", [YT, FB]))

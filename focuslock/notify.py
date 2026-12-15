@@ -98,9 +98,10 @@ class AllowanceNotifier:
         return True
 
     def check(self, allowances, pending_sites=None, pending_apps=None, exceptions=(),
-              day: str | None = None, reset: str = "") -> list[tuple[str, str]]:
+              day: str | None = None, reset: str = "", quiet_below: float = 0) -> list[tuple[str, str]]:
         """allowances 是引擎狀態裡的額度（含 used / exhausted）；pending_* 是還沒回報給引擎的使用量。
-        day：引擎的「額度日」（依重置時間）；reset：重置時間（給訊息用）。"""
+        day：引擎的「額度日」（依重置時間）；reset：重置時間（給訊息用）。
+        quiet_below：剩這麼多秒以內的提醒不跳通知（浮動計時器已經在倒數）；照樣標記，之後也不補發。"""
         from focuslock.catalog import app_label, site_label
         from focuslock.core import site_matches, url_is_excepted
         day = day or self._today()
@@ -129,7 +130,7 @@ class AllowanceNotifier:
             if crossed:
                 key, _ = min(crossed, key=lambda x: x[1])   # 一次跨過好幾個門檻時，只通知最接近的那個
                 fresh = {k: self._mark(day, a["target"], k) for k, _ in crossed}   # 比較大的門檻一起標記，避免之後補發
-                if fresh[key]:
+                if fresh[key] and dict(crossed)[key] > quiet_below:
                     left_min = max(1, round(left / 60))
                     if key.startswith("half"):
                         out.append(("FocusLock 每日額度",

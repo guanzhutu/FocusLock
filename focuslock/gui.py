@@ -258,6 +258,16 @@ class App(tk.Tk):
             for w in ws:
                 w.state(["!disabled"] if m == mode else ["disabled"])
         self._update_until_preview()
+        if hasattr(self, "btn_start"):
+            self._start_label()
+
+    def _start_label(self):
+        st = self.status or {}
+        if st.get("timer_lists") and self.var_mode.get() != "pomo":
+            text = "延長封鎖"
+        else:
+            text = "開始封鎖"
+        self.btn_start.config(text=text)
 
     def until_seconds(self) -> tuple[int, float] | None:
         """「封鎖到 HH:MM」距離現在幾秒（已經過了就是明天），以及目標的時間戳。"""
@@ -363,7 +373,7 @@ class App(tk.Tk):
                 nxt = st.get("next_schedule_wall", 0)
                 self.lbl_sub.config(text=("下一次定時封鎖：" + time.strftime("%m/%d %H:%M", time.localtime(nxt)))
                                     if nxt else "")
-        self.btn_start.config(text="延長封鎖" if st.get("timer_lists") and self.var_mode.get() != "pomo" else "開始封鎖")
+        self._start_label()
         # 標題列狀態
         if st.get("enforcing", st["locked"]):
             self.head_chip.config(text="封鎖中", bg="#b5472a")

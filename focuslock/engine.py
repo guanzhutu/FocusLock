@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from focuslock import blockers                                   # noqa: E402
 from focuslock.common import DEV, EARN_PORT, PORT, TASK_NAME, data_dir, hosts_path  # noqa: E402
 from focuslock.core import (EARN_MAX_VIDEO_SECONDS, EARN_MIN_VIDEO_SECONDS, Controller,  # noqa: E402
-                            RuleError, State)
+                            RuleError, State, describe_schedule)
 from focuslock.earn import EARN_HOSTS, pick_bbc_episode, pick_elllo_lesson, pick_random  # noqa: E402
 
 DATA = data_dir()
@@ -85,7 +85,7 @@ def handle(msg: dict) -> dict:
         try:
             if cmd == "status":
                 pass
-            elif cmd == "usage_report":                # 小幫手每 15 秒回報使用量增量（不寫 log，太頻繁）
+            elif cmd == "usage_report":                # 小幫手每秒回報使用量增量（不寫 log、不存檔，太頻繁）
                 ctl.add_usage(msg.get("sites", {}), msg.get("apps", {}))
                 return {"ok": True, **ctl.status()}
             elif cmd == "set_lists":                   # 舊版：只改預設清單
@@ -147,6 +147,12 @@ def handle(msg: dict) -> dict:
             elif cmd == "set_exceptions":
                 ctl.set_exceptions(msg.get("items", []))
                 log.info("例外更新：%s", "、".join(ctl.s.exceptions) or "（無）")
+            elif cmd == "cancel_reservation":
+                sc = ctl.cancel_reservation(msg.get("schedule", {}))
+                log.info("用解鎖券取消預定封鎖：%s，本週剩 %d 張", describe_schedule(sc), ctl.unlock_tokens_left())
+            elif cmd == "add_schedule":
+                sc = ctl.add_schedule(msg.get("schedule", {}))
+                log.info("新增定時封鎖：%s（%s）", describe_schedule(sc), ctl.list_name(sc["list"]))
             elif cmd == "set_schedules":
                 ctl.set_schedules(msg.get("schedules", []))
                 log.info("定時封鎖更新：%d 個", len(ctl.s.schedules))

@@ -243,7 +243,7 @@ class Tray:
         ov = getattr(self, "overlay", None)
         if ov is not None:
             items.append((-1, "", False))
-            items.append((5, ("✓ " if ov.enabled else "　") + "浮動計時器（右下角剩餘時間）", True))
+            items.append((5, ("✓ " if ov.enabled else "　") + "浮動計時器（剩 10 分鐘時出現在右下角）", True))
         return items
 
     def _menu(self) -> None:

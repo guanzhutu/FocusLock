@@ -23,6 +23,7 @@ from datetime import time as dtime
 
 TOKENS_PER_WEEK = 3                   # 每週重置券張數（每週一補充）
 ALLOWANCE_TOKENS_PER_WEEK = 3         # 每週額度重置券張數（每週一補充；用完只能學習換時間）
+UNLOCK_TOKENS_PER_WEEK = 3            # 每週解鎖券張數：取消 / 改時間「特定日期的預定封鎖」才要用
 MAX_BLOCK_MINUTES = 30 * 24 * 60      # 單次最長 30 天
 MIN_BLOCK_SECONDS = 10                # 最短 10 秒（方便測試）
 CLOCK_JUMP_TOLERANCE = 120            # 秒；小於這個值視為正常校時
@@ -177,15 +178,22 @@ def parse_hm(s: str) -> tuple[int, int]:
 
 
 def normalize_schedule(d: dict) -> dict:
-    days = sorted({int(x) for x in d.get("days", []) if 0 <= int(x) <= 6})
-    if not days:
-        raise RuleError("請至少選一天")
+    """兩種：每週固定 {"days": [0..6], ...}，或某一天的預定 {"date": "YYYY-MM-DD", ...}。"""
     sh, sm = parse_hm(d.get("start", ""))
     eh, em = parse_hm(d.get("end", ""))
     if (sh, sm) == (eh, em):
         raise RuleError("開始和結束時間不能一樣")
-    return {"days": days, "start": f"{sh:02d}:{sm:02d}", "end": f"{eh:02d}:{em:02d}",
-            "list": str(d.get("list") or DEFAULT_LIST)}
+    base = {"start": f"{sh:02d}:{sm:02d}", "end": f"{eh:02d}:{em:02d}", "list": str(d.get("list") or DEFAULT_LIST)}
+    if d.get("date"):
+        try:
+            day = datetime.strptime(str(d["date"]), "%Y-%m-%d").date()
+        except ValueError:
+            raise RuleError(f"日期格式不正確：{d['date']}") from None
+        return {"date": day.isoformat(), **base}
+    days = sorted({int(x) for x in d.get("days", []) if 0 <= int(x) <= 6})
+    if not days:
+        raise RuleError("請至少選一天")
+    return {"days": days, **base}
 
 
 def describe_days(days: list[int]) -> str:
@@ -201,6 +209,9 @@ def describe_days(days: list[int]) -> str:
 
 def describe_schedule(sc: dict) -> str:
     over = "（隔天）" if sc["end"] <= sc["start"] else ""
+    if sc.get("date"):
+        day = datetime.strptime(sc["date"], "%Y-%m-%d").date()
+        return f"{day.month}/{day.day}（{WEEKDAY_NAMES[day.weekday()]}） {sc['start']}–{over}{sc['end']}"
     return f"{describe_days(sc['days'])} {sc['start']}–{over}{sc['end']}"
 
 
@@ -212,7 +223,10 @@ def schedule_windows(sc: dict, ts: float) -> list[tuple[float, float]]:
     out = []
     for back in (1, 0):
         day = today - timedelta(days=back)
-        if day.weekday() not in sc["days"]:
+        if sc.get("date"):
+            if day.isoformat() != sc["date"]:
+                continue
+        elif day.weekday() not in sc["days"]:
             continue
         start = datetime.combine(day, dtime(sh, sm))
         end = datetime.combine(day, dtime(eh, em))
@@ -220,6 +234,22 @@ def schedule_windows(sc: dict, ts: float) -> list[tuple[float, float]]:
             end += timedelta(days=1)
         out.append((start.timestamp(), end.timestamp()))
     return out
+
+
+def oneoff_window(sc: dict) -> tuple[float, float]:
+    """某一天的預定：(開始, 結束) 時間戳；結束早於開始代表到隔天。"""
+    day = datetime.strptime(sc["date"], "%Y-%m-%d").date()
+    sh, sm = parse_hm(sc["start"])
+    eh, em = parse_hm(sc["end"])
+    start = datetime.combine(day, dtime(sh, sm))
+    end = datetime.combine(day, dtime(eh, em))
+    if end <= start:
+        end += timedelta(days=1)
+    return start.timestamp(), end.timestamp()
+
+
+def oneoff_end(sc: dict) -> float:
+    return oneoff_window(sc)[1]
 
 
 def week_key(ts: float) -> str:
@@ -281,7 +311,7 @@ class State:
     lists: list[dict] = field(default_factory=list)       # [{"id","name","sites","apps","keywords"}]
     timers: dict = field(default_factory=dict)            # 清單 id -> 倒數結束（有效時間）
     pomodoro: dict | None = None                          # {"lists","start","work","break","rounds"}
-    schedules: list[dict] = field(default_factory=list)   # [{"days","start","end","list"}]
+    schedules: list[dict] = field(default_factory=list)   # [{"days" 或 "date","start","end","list"}]
     schedule_skip_until: float = 0.0                      # 重置券跳過的定時：結束 <= 這個值的時段不鎖
     allowances: list[dict] = field(default_factory=list)  # 「今天」實際生效的額度 [{"kind","target","minutes"}]
     allowances_next: dict | None = None                   # 舊版欄位（只用來轉換）
@@ -301,6 +331,7 @@ class State:
     earn_log: dict = field(default_factory=dict)          # {"date": 額度日, "count": 次數, "bonus": {"kind|target": 分鐘}}
     tokens_used: list[float] = field(default_factory=list)
     allowance_tokens_used: list[float] = field(default_factory=list)   # 額度重置券的使用時間
+    unlock_tokens_used: list[float] = field(default_factory=list)      # 解鎖券的使用時間
     allowance_resets: dict = field(default_factory=dict)  # {"date": 額度日, "items": {"kind|target": [重置時的已用秒數, ...]}}
     clock_offset: float = 0.0
     last_seen: float = 0.0
@@ -381,6 +412,7 @@ class Controller:
         self.s.last_seen = max(self.s.last_seen, self._effective_raw())
         now = self.now()
         self.s.timers = {k: v for k, v in self.s.timers.items() if v > now}
+        self.s.schedules = [sc for sc in self.s.schedules if not (sc.get("date") and oneoff_end(sc) <= now)]
         if self.s.pomodoro and self._pomodoro_phase(now) is None:
             self.s.pomodoro = None
         # 跨過重置時間 → 套用排定的變更（新的重置時間、放寬的額度）
@@ -553,6 +585,11 @@ class Controller:
         used = sum(1 for t in self.s.tokens_used if week_key(t) == wk)
         return max(0, self.tokens_per_week - used)
 
+    def unlock_tokens_left(self) -> int:
+        wk = week_key(self.now())
+        used = sum(1 for t in self.s.unlock_tokens_used if week_key(t) == wk)
+        return max(0, UNLOCK_TOKENS_PER_WEEK - used)
+
     def allowance_tokens_left(self) -> int:
         wk = week_key(self.now())
         used = sum(1 for t in self.s.allowance_tokens_used if week_key(t) == wk)
@@ -622,6 +659,8 @@ class Controller:
             "tokens_left": self.tokens_left(),
             "tokens_per_week": self.tokens_per_week,
             "allowance_tokens_left": self.allowance_tokens_left(),
+            "unlock_tokens_left": self.unlock_tokens_left(),
+            "unlock_tokens_per_week": UNLOCK_TOKENS_PER_WEEK,
             "allowance_tokens_per_week": self.allowance_tokens_per_week,
             # 相容舊版介面 / 小幫手
             "sites": act["sites"], "apps": act["apps"],
@@ -717,6 +756,9 @@ class Controller:
                 uniq.append(sc)
         for sc in uniq:
             self.get_list(sc["list"])          # 清單要存在
+        reserved = [sc for sc in self.s.schedules if sc not in uniq and sc.get("date") and oneoff_end(sc) > self.now()]
+        if reserved:
+            raise RuleError("預定封鎖要用解鎖券才能取消或改時間：" + "、".join(describe_schedule(sc) for sc in reserved))
         removed = [sc for sc in self.s.schedules if sc not in uniq and self.list_lock_end(sc["list"])]
         if removed:
             raise RuleError("鎖定中的清單只能新增定時，不能刪除或修改："
@@ -724,7 +766,36 @@ class Controller:
         for sc in uniq:
             if sc not in self.s.schedules:
                 self._check_lists([sc["list"]])
+                if sc.get("date") and oneoff_end(sc) <= self.now():
+                    raise RuleError(f"這個時段已經過去了：{describe_schedule(sc)}")
         self.s.schedules = uniq
+
+    def cancel_reservation(self, sc: dict) -> dict:
+        """用一張解鎖券取消一個還沒開始的預定封鎖（改時間 = 取消舊的再新增）。進行中的只能用重置券。"""
+        sc = normalize_schedule(sc)
+        if not sc.get("date") or sc not in self.s.schedules:
+            raise RuleError("找不到這個預定封鎖")
+        st, en = oneoff_window(sc)
+        now = self.now()
+        if st <= now < en:
+            raise RuleError("這個預定封鎖已經開始了，只能用重置券結束")
+        if self.unlock_tokens_left() <= 0:
+            raise RuleError("本週的解鎖券用完了（下週一補充），這個預定封鎖會照計畫進行")
+        self.s.unlock_tokens_used = [t for t in self.s.unlock_tokens_used if t >= now - 60 * 86400] + [now]
+        self.s.schedules = [x for x in self.s.schedules if x != sc]
+        return sc
+
+    def add_schedule(self, sc: dict) -> dict:
+        """新增一個定時 / 預定（封鎖中也可以新增，屬於收緊）。"""
+        sc = normalize_schedule(sc)
+        if sc.get("date"):
+            st, en = oneoff_window(sc)
+            if en - st > 24 * 3600:
+                raise RuleError("預定封鎖最長 24 小時")
+        if sc in self.s.schedules:
+            raise RuleError("已經有一模一樣的時段了")
+        self.set_schedules(self.s.schedules + [sc])
+        return sc
 
     # ---- 操作：每日額度（方案） ----
     # 規則：每天重置時，照「今天該用的方案」重新設定 s.allowances。
