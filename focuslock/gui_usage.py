@@ -5,34 +5,43 @@ import tkinter as tk
 from datetime import date, timedelta
 from tkinter import ttk
 
+from focuslock import i18n
 from focuslock import usage as U
+from focuslock.i18n import t
 from focuslock.theme import COLORS, FONT, OTHER, PALETTE
 
 WEEKDAYS = "一二三四五六日"
-RANGES = ["本週", "過去 7 天", "本月", "上個月", "過去 30 天"]
+WEEKDAYS_EN = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+RANGES = ["本週", "過去 7 天", "本月", "上個月", "過去 30 天"]   # 內部 key（畫面上用 t() 翻譯）
+TOPS = ["前 5 名", "前 10 名"]
 REFRESH_MS = 30_000
 
 
 def range_days(name: str, today: date | None = None) -> list[date]:
-    t = today or date.today()
+    td = today or date.today()
     if name == "本週":
-        start = t - timedelta(days=t.weekday())
+        start = td - timedelta(days=td.weekday())
         return [start + timedelta(days=i) for i in range(7)]
     if name == "過去 7 天":
-        return [t - timedelta(days=i) for i in range(6, -1, -1)]
+        return [td - timedelta(days=i) for i in range(6, -1, -1)]
     if name == "本月":
-        start = t.replace(day=1)
-        return [start + timedelta(days=i) for i in range((t - start).days + 1)]
+        start = td.replace(day=1)
+        return [start + timedelta(days=i) for i in range((td - start).days + 1)]
     if name == "上個月":
-        end = t.replace(day=1) - timedelta(days=1)
+        end = td.replace(day=1) - timedelta(days=1)
         start = end.replace(day=1)
         return [start + timedelta(days=i) for i in range((end - start).days + 1)]
-    return [t - timedelta(days=i) for i in range(29, -1, -1)]
+    return [td - timedelta(days=i) for i in range(29, -1, -1)]
 
 
 def fmt_h(sec: float) -> str:
     m = int(sec // 60)
-    return f"{m // 60} 小時 {m % 60} 分" if m >= 60 else f"{m} 分"
+    return t("{h} 小時 {m} 分", h=m // 60, m=m % 60) if m >= 60 else t("{m} 分", m=m)
+
+
+def wd(i: int) -> str:
+    """星期幾的簡稱（依目前語言）。"""
+    return WEEKDAYS_EN[i] if i18n.LANG == "en" else WEEKDAYS[i]
 
 
 def short(name: str, n: int = 22) -> str:
@@ -52,20 +61,20 @@ class UsageTab(ttk.Frame):
     def _build(self):
         bar = ttk.Frame(self)
         bar.pack(fill="x", padx=14, pady=(12, 6))
-        self.btn_sites = ttk.Button(bar, text="網站", command=lambda: self.set_mode("sites"))
-        self.btn_apps = ttk.Button(bar, text="程式", command=lambda: self.set_mode("apps"))
+        self.btn_sites = ttk.Button(bar, text=t("網站"), command=lambda: self.set_mode("sites"))
+        self.btn_apps = ttk.Button(bar, text=t("程式"), command=lambda: self.set_mode("apps"))
         self.btn_sites.pack(side="left")
         self.btn_apps.pack(side="left", padx=(2, 12))
-        self.cmb_range = ttk.Combobox(bar, state="readonly", values=RANGES, width=10)
-        self.cmb_range.set("本週")
+        self.cmb_range = ttk.Combobox(bar, state="readonly", values=[t(r) for r in RANGES], width=12)
+        self.cmb_range.current(0)
         self.cmb_range.pack(side="left")
         self.cmb_range.bind("<<ComboboxSelected>>", lambda e: (setattr(self, "selected", None), self.refresh()))
-        ttk.Label(bar, text="顯示").pack(side="left", padx=(12, 4))
-        self.cmb_top = ttk.Combobox(bar, state="readonly", values=["前 5 名", "前 10 名"], width=8)
-        self.cmb_top.set("前 5 名")
+        ttk.Label(bar, text=t("顯示")).pack(side="left", padx=(12, 4))
+        self.cmb_top = ttk.Combobox(bar, state="readonly", values=[t(x) for x in TOPS], width=8)
+        self.cmb_top.current(0)
         self.cmb_top.pack(side="left")
         self.cmb_top.bind("<<ComboboxSelected>>", lambda e: self.refresh())
-        ttk.Button(bar, text="重新整理", command=self.refresh).pack(side="right")
+        ttk.Button(bar, text=t("重新整理"), command=self.refresh).pack(side="right")
 
         cards = ttk.Frame(self)
         cards.pack(fill="x", padx=14, pady=4)
@@ -74,7 +83,7 @@ class UsageTab(ttk.Frame):
         for i, title in enumerate(("期間總時間", "每日平均", "最常用")):
             c = ttk.Frame(cards, style="Card.TFrame", padding=(14, 10))
             c.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 6, 0))
-            ttk.Label(c, text=title, style="CardMuted.TLabel").pack(anchor="w")
+            ttk.Label(c, text=t(title), style="CardMuted.TLabel").pack(anchor="w")
             v = ttk.Label(c, text="—", style="CardBig.TLabel")
             v.pack(anchor="w")
             sub = ttk.Label(c, text="", style="CardMuted.TLabel")
@@ -100,13 +109,18 @@ class UsageTab(ttk.Frame):
         head.pack(fill="x")
         self.lbl_rank = ttk.Label(head, text="", style="CardTitle.TLabel")
         self.lbl_rank.pack(side="left")
-        self.btn_all = ttk.Button(head, text="顯示整段期間", command=lambda: (setattr(self, "selected", None), self.refresh()))
+        self.btn_all = ttk.Button(head, text=t("顯示整段期間"), command=lambda: (setattr(self, "selected", None), self.refresh()))
         self.rank = tk.Canvas(rank, height=120, highlightthickness=0, bg=COLORS["card"])
         self.rank.pack(fill="both", expand=True)
         self.rank.bind("<Configure>", lambda e: self.draw_rank())
         self.lbl_note = ttk.Label(self, text="", style="Muted.TLabel", wraplength=720, justify="left")
         self.lbl_note.pack(side="bottom", anchor="w", padx=14, pady=(0, 8), before=chart)   # 固定在底部
         self._mode_buttons()
+
+    def range_key(self) -> str:
+        """目前選的期間（內部 key，中文）。"""
+        i = self.cmb_range.current()
+        return RANGES[i] if 0 <= i < len(RANGES) else RANGES[0]
 
     def _mode_buttons(self):
         self.btn_sites.config(style="SegOn.TButton" if self.mode == "sites" else "Seg.TButton")
@@ -123,11 +137,11 @@ class UsageTab(ttk.Frame):
             return key
         name = self.names.get(key) or (key[:-4] if key.endswith(".exe") else key)
         if list(self.names.values()).count(name) > 1:      # 兩個程式顯示名稱一樣（例如兩個 Python）
-            name += f"（{key}）"
+            name = t("{name}（{key}）", name=name, key=key)
         return name
 
     def refresh(self):
-        days = range_days(self.cmb_range.get())
+        days = range_days(self.range_key())
         self.days = days
         self.daily = []                          # [(date, {key: sec})]
         self.names: dict[str, str] = {}
@@ -139,7 +153,7 @@ class UsageTab(ttk.Frame):
         for _, m in self.daily:
             for k, v in m.items():
                 totals[k] = totals.get(k, 0.0) + v
-        n = 5 if self.cmb_top.get() == "前 5 名" else 10
+        n = 10 if self.cmb_top.current() == 1 else 5
         self.top = [k for k, _ in sorted(totals.items(), key=lambda kv: -kv[1])[:n]]
         self.colors = {k: PALETTE[i % len(PALETTE)] for i, k in enumerate(self.top)}
         self.totals = totals
@@ -150,18 +164,20 @@ class UsageTab(ttk.Frame):
         v1.config(text=fmt_h(total))
         s1.config(text=f"{days[0].month}/{days[0].day} – {days[-1].month}/{days[-1].day}")
         v2.config(text=fmt_h(total / len(used_days)) if used_days else "—")
-        s2.config(text=f"有紀錄 {len(used_days)} 天")
+        s2.config(text=t("有紀錄 {n} 天", n=len(used_days)))
         if self.top:
             v3.config(text=short(self.label(self.top[0]), 16))
-            s3.config(text=f"{fmt_h(totals[self.top[0]])}（{100 * totals[self.top[0]] / total:.0f}%）")
+            s3.config(text=t("{time}（{pct}%）", time=fmt_h(totals[self.top[0]]),
+                              pct=f"{100 * totals[self.top[0]] / total:.0f}"))
         else:
             v3.config(text="—")
             s3.config(text="")
-        self.lbl_chart.config(text=f"每天使用的{'網站' if self.mode == 'sites' else '程式'}")
+        self.lbl_chart.config(text=t("每天使用的網站") if self.mode == "sites" else t("每天使用的程式"))
         rec = U.recorded_days()
-        self.lbl_note.config(text=(f"從 {rec[0][5:].replace('-', '/')} 開始記錄　·　" if rec else "還沒有任何紀錄　·　")
-                             + f"超過 {U.IDLE_LIMIT // 60} 分鐘沒有操作不計時（全螢幕或播放影片除外）　·　"
-                               "點柱子可以只看那一天　·　資料只存在這台電腦")
+        self.lbl_note.config(text=(t("從 {date} 開始記錄　·　", date=rec[0][5:].replace("-", "/")) if rec
+                                   else t("還沒有任何紀錄　·　"))
+                             + t("超過 {n} 分鐘沒有操作不計時（全螢幕或播放影片除外）　·　", n=U.IDLE_LIMIT // 60)
+                             + t("點柱子可以只看那一天　·　資料只存在這台電腦"))
         self.draw()
         self.draw_rank()
         if self._job:
@@ -184,7 +200,7 @@ class UsageTab(ttk.Frame):
         for yv in range(0, int(ymax) + 1, step):           # 格線與時間刻度
             y = top + ph - ph * yv / ymax
             c.create_line(left, y, w - right, y, fill=COLORS["line"])
-            c.create_text(left - 6, y, text=f"{yv / 3600:g} 小時" if yv else "0", anchor="e",
+            c.create_text(left - 6, y, text=t("{h} 小時", h=f"{yv / 3600:g}") if yv else "0", anchor="e",
                           fill=COLORS["muted"], font=(FONT, 8))
         n = len(self.daily)
         slot = (w - left - right) / n
@@ -206,7 +222,7 @@ class UsageTab(ttk.Frame):
             if sel:
                 c.create_rectangle(x - bw / 2 - 3, y - 3, x + bw / 2 + 3, top + ph + 1, outline=COLORS["accent"], width=2)
             if i % label_every == 0 or i == n - 1:
-                lbl = "今天" if d == date.today() else (f"{d.month}/{d.day}" if n > 7 else f"{WEEKDAYS[d.weekday()]} {d.day}")
+                lbl = t("今天") if d == date.today() else (f"{d.month}/{d.day}" if n > 7 else f"{wd(d.weekday())} {d.day}")
                 c.create_text(x, top + ph + 13, text=lbl, fill=COLORS["text"] if sel else COLORS["muted"],
                               font=(FONT, 8, "bold" if sel else "normal"))
             self.bars.append((left + slot * i, left + slot * (i + 1), d, m))
@@ -216,11 +232,11 @@ class UsageTab(ttk.Frame):
         g = self.legend
         g.delete("all")
         x = 4
-        items = [(self.label(k), self.colors[k]) for k in self.top] + ([("其他", OTHER)] if self.totals else [])
+        items = [(self.label(k), self.colors[k]) for k in self.top] + ([(t("其他"), OTHER)] if self.totals else [])
         for name, col in items:
             g.create_rectangle(x, 7, x + 11, 18, fill=col, outline="")
-            t = g.create_text(x + 16, 12, text=short(name, 18), anchor="w", fill=COLORS["text"], font=(FONT, 9))
-            x = g.bbox(t)[2] + 14
+            tid = g.create_text(x + 16, 12, text=short(name, 18), anchor="w", fill=COLORS["text"], font=(FONT, 9))
+            x = g.bbox(tid)[2] + 14
 
     def _bar_at(self, x):
         return next((b for b in getattr(self, "bars", []) if b[0] <= x < b[1]), None)
@@ -232,22 +248,23 @@ class UsageTab(ttk.Frame):
         if not b:
             return
         _, _, d, m = b
-        lines = [f"{d.month}/{d.day}（{WEEKDAYS[d.weekday()]}）　共 {fmt_h(sum(m.values()))}"]
+        lines = [t("{date}（{wd}）　共 {total}", date=f"{d.month}/{d.day}", wd=wd(d.weekday()),
+                   total=fmt_h(sum(m.values())))]
         for k in self.top:
             if m.get(k):
                 lines.append(f"■ {short(self.label(k), 20)}　{fmt_h(m[k])}")
         other = sum(v for k, v in m.items() if k not in self.top)
         if other:
-            lines.append(f"■ 其他　{fmt_h(other)}")
+            lines.append(t("■ 其他　{time}", time=fmt_h(other)))
         text = "\n".join(lines)
         x = min(e.x + 14, c.winfo_width() - 210)
-        t = c.create_text(x + 10, e.y + 10, text=text, anchor="nw", font=(FONT, 9), fill="#ffffff", tags="tip")
-        x0, y0, x1, y1 = c.bbox(t)
+        tid = c.create_text(x + 10, e.y + 10, text=text, anchor="nw", font=(FONT, 9), fill="#ffffff", tags="tip")
+        x0, y0, x1, y1 = c.bbox(tid)
         if y1 > c.winfo_height() - 2:            # 太靠下就往上放
-            c.move(t, 0, c.winfo_height() - 2 - y1)
-            x0, y0, x1, y1 = c.bbox(t)
+            c.move(tid, 0, c.winfo_height() - 2 - y1)
+            x0, y0, x1, y1 = c.bbox(tid)
         r = c.create_rectangle(x0 - 8, y0 - 6, x1 + 8, y1 + 6, fill="#1f2a3a", outline="", tags="tip")
-        c.tag_lower(r, t)
+        c.tag_lower(r, tid)
 
     def click(self, e):
         b = self._bar_at(e.x)
@@ -275,17 +292,17 @@ class UsageTab(ttk.Frame):
         if self.selected:
             m = next((mm for d, mm in self.daily if d == self.selected), {})
             d = self.selected
-            self.lbl_rank.config(text=f"{d.month}/{d.day}（{WEEKDAYS[d.weekday()]}）排行")
+            self.lbl_rank.config(text=t("{date}（{wd}）排行", date=f"{d.month}/{d.day}", wd=wd(d.weekday())))
             self.btn_all.pack(side="right")
         else:
             m = self.totals
-            self.lbl_rank.config(text=f"{self.cmb_range.get()}排行")
+            self.lbl_rank.config(text=t("{range}排行", range=t(self.range_key())))
             self.btn_all.pack_forget()
         rows = sorted(m.items(), key=lambda kv: -kv[1])[:10]
         total = sum(m.values()) or 1
         w = c.winfo_width()
         if not rows:
-            c.create_text(4, 14, text="這段期間沒有紀錄", anchor="w", fill=COLORS["muted"], font=(FONT, 9))
+            c.create_text(4, 14, text=t("這段期間沒有紀錄"), anchor="w", fill=COLORS["muted"], font=(FONT, 9))
             return
         cols = 2 if len(rows) > 5 else 1
         colw = (w - 16) / cols

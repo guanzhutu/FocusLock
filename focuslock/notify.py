@@ -10,6 +10,8 @@ import subprocess
 from ctypes import wintypes
 from xml.sax.saxutils import escape
 
+from focuslock.i18n import t
+
 CREATE_NO_WINDOW = 0x08000000
 # PowerShell 已經註冊好的 AppUserModelID，不用另外註冊就能發通知
 APP_ID = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
@@ -105,7 +107,8 @@ class AllowanceNotifier:
         from focuslock.catalog import app_label, site_label
         from focuslock.core import site_matches, url_is_excepted
         day = day or self._today()
-        until = f"封鎖到 {reset} 重置" if reset and reset != "00:00" else "封鎖到午夜"
+        until = t("封鎖到 {reset} 重置", reset=reset) if reset and reset != "00:00" else t("封鎖到午夜")
+        title = t("FocusLock 每日額度")
         out = []
         for a in allowances:
             used = float(a.get("used", 0))
@@ -122,7 +125,8 @@ class AllowanceNotifier:
             left = limit_min * 60 - used
             if a.get("exhausted"):
                 if self._mark(day, a["target"], "out" + sfx):
-                    out.append(("FocusLock 每日額度", f"{name} 今天的 {limit_min} 分鐘用完了，{until}。"))
+                    out.append((title, t("{name} 今天的 {limit} 分鐘用完了，{until}。",
+                                             name=name, limit=limit_min, until=until)))
                 continue
             if left <= 0:
                 continue
@@ -133,13 +137,13 @@ class AllowanceNotifier:
                 if fresh[key] and dict(crossed)[key] > quiet_below:
                     left_min = max(1, round(left / 60))
                     if key.startswith("half"):
-                        out.append(("FocusLock 每日額度",
-                                    f"{name} 已經用了一半，今天剩 {left_min} 分鐘（額度 {limit_min} 分）。"))
+                        out.append((title, t("{name} 已經用了一半，今天剩 {left} 分鐘（額度 {limit} 分）。",
+                                             name=name, left=left_min, limit=limit_min)))
                     elif key.startswith("p"):
                         pct = key[1:].split("+")[0].split("r")[0]
-                        out.append(("FocusLock 每日額度", f"{name} 今天剩 {left_min} 分鐘（剩 {pct}%）。"))
+                        out.append((title, t("{name} 今天剩 {left} 分鐘（剩 {pct}%）。", name=name, left=left_min, pct=pct)))
                     else:
-                        out.append(("FocusLock 每日額度", f"{name} 今天剩 {left_min} 分鐘。"))
+                        out.append((title, t("{name} 今天剩 {left} 分鐘。", name=name, left=left_min)))
         return out
 
 

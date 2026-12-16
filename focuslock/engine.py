@@ -26,6 +26,7 @@ from focuslock.common import DEV, EARN_PORT, PORT, TASK_NAME, data_dir, hosts_pa
 from focuslock.core import (EARN_MAX_VIDEO_SECONDS, EARN_MIN_VIDEO_SECONDS, Controller,  # noqa: E402
                             RuleError, State, describe_schedule)
 from focuslock.earn import EARN_HOSTS, pick_bbc_episode, pick_elllo_lesson, pick_random  # noqa: E402
+from focuslock.i18n import t                                     # noqa: E402
 
 DATA = data_dir()
 STATE_FILE = DATA / "state.json"
@@ -159,11 +160,14 @@ def handle(msg: dict) -> dict:
             elif cmd == "use_allowance_token":
                 a = ctl.use_allowance_token(msg.get("kind", "site"), msg.get("target", ""))
                 log.info("使用額度重置券：%s，本週剩 %d 張", a["target"], ctl.allowance_tokens_left())
+            elif cmd == "set_lang":
+                ctl.set_lang(msg.get("lang", "zh"))
+                log.info("介面語言：%s", ctl.s.lang)
             elif cmd == "use_token":
                 ctl.use_token()
                 log.info("使用重置券，本週剩 %d 張", ctl.tokens_left())
             else:
-                return {"ok": False, "error": f"未知指令：{cmd}"}
+                return {"ok": False, "error": t("未知指令：{cmd}", cmd=cmd)}
         except RuleError as e:
             return {"ok": False, "error": str(e), **ctl.status()}
         st = ctl.status()
@@ -184,7 +188,7 @@ def earn_bbc(msg: dict) -> dict:
     ep = pick_bbc_episode()
     with lock:
         if not ep:
-            return {"ok": False, "error": "讀不到 BBC 的節目（可能是網路問題），請稍後再試", **ctl.status()}
+            return {"ok": False, "error": t("讀不到 BBC 的節目（可能是網路問題），請稍後再試"), **ctl.status()}
         try:
             ctl.earn_choose_bbc(nonce, ep)
         except RuleError as e:
@@ -205,7 +209,7 @@ def earn_elllo(msg: dict) -> dict:
     lesson = pick_elllo_lesson()
     with lock:
         if not lesson:
-            return {"ok": False, "error": "讀不到 ELLLO 的課程（可能是網路問題），請稍後再試", **ctl.status()}
+            return {"ok": False, "error": t("讀不到 ELLLO 的課程（可能是網路問題），請稍後再試"), **ctl.status()}
         try:
             ctl.earn_choose_elllo(nonce, lesson)
         except RuleError as e:
@@ -228,7 +232,7 @@ def earn_random(msg: dict) -> dict:
     v = pick_random(channels, EARN_MIN_VIDEO_SECONDS, EARN_MAX_VIDEO_SECONDS)
     with lock:
         if not v:
-            return {"ok": False, "error": "找不到 5～15 分鐘的影片（可能是網路問題），請稍後再試", **ctl.status()}
+            return {"ok": False, "error": t("找不到 5～15 分鐘的影片（可能是網路問題），請稍後再試"), **ctl.status()}
         try:
             ctl.earn_choose(nonce, v["id"], v["title"], v["length"], v["channel"])
         except RuleError as e:
@@ -245,7 +249,7 @@ class Handler(socketserver.StreamRequestHandler):
             reply = handle(json.loads(line.decode("utf-8")))
         except Exception as e:  # 壞掉的請求不應讓引擎掛掉
             log.exception("處理請求失敗")
-            reply = {"ok": False, "error": f"引擎錯誤：{e}"}
+            reply = {"ok": False, "error": t("引擎錯誤：{e}", e=e)}
         self.wfile.write((json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
@@ -282,7 +286,7 @@ class EarnHandler(BaseHTTPRequestHandler):
             with lock:
                 try:
                     if url.path == "/earn/info":
-                        self._json({"ok": True, **ctl.earn_info(nonce)})
+                        self._json({"ok": True, **ctl.earn_info(nonce), "lang": ctl.s.lang})
                     else:
                         self._json({"ok": True, "questions": ctl.bbc_questions(nonce)})
                 except RuleError as e:
@@ -396,11 +400,11 @@ def _enforce(force: bool) -> None:
         if running:
             for name in running:
                 _grace[name] = now + grace
-            names = "、".join(sorted(running))
-            text = (f"封鎖已開始。以下程式將在 {grace} 秒後被關閉，請先存檔：\n\n{names}"
-                    f"\n\n（倒數期間這些程式可以繼續使用）")
+            names = t("、").join(sorted(running))
+            text = t("封鎖已開始。以下程式將在 {grace} 秒後被關閉，請先存檔：\n\n{names}"
+                     "\n\n（倒數期間這些程式可以繼續使用）", grace=grace, names=names)
             for sid in set().union(*running.values()):
-                if not blockers.notify(sid, "FocusLock 專注鎖", text, grace):
+                if not blockers.notify(sid, t("FocusLock 專注鎖"), text, grace):
                     log.warning("無法在工作階段 %d 顯示提醒", sid)
             log.info("倒數 %d 秒後關閉：%s", grace, names)
     _apps_active = apps

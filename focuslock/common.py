@@ -4,6 +4,8 @@ import os
 import socket
 from pathlib import Path
 
+from focuslock.i18n import t
+
 APP_NAME = "FocusLock"
 TASK_NAME = "FocusLock"      # 工作排程器中的工作名稱
 
@@ -38,5 +40,5 @@ def send_request(msg: dict, timeout: float = 3.0) -> dict:
         with s.makefile("r", encoding="utf-8") as f:
             line = f.readline()
     if not line:
-        raise OSError("引擎沒有回應")
+        raise OSError(t("引擎沒有回應"))
     return json.loads(line)

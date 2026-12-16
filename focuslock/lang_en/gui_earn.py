@@ -1,0 +1,58 @@
+EN = {
+    "換時間": "Earn time",
+    "聽完一課英文、看完一部教學影片，或通過英文單字測驗，選定的額度今天 +{bonus} 分鐘（ELLLO 一課 +15 分）。":
+        "Finish an English lesson, watch an educational video, or pass a vocabulary quiz to add +{bonus} min to the chosen allowance today (an ELLLO lesson gives +15 min). ",
+    "每天最多 {per_day} 次，今天還可以換 {left} 次。": "Up to {per_day} times a day; {left} left today.",
+    "要加時的額度": "Add time to",
+    "{target}（已用完）": "{target} (used up)",
+    "{target}（剩 {left} 分）": "{target} ({left} min left)",
+    "隨機一集約 6 分鐘的英文節目。\n聽完後做這一集的測驗（單字＋填空），\n答對 80% 通過。":
+        "A random 6-minute English episode.\nAfter listening, take its quiz (words + gaps).\nPass with 80% correct.",
+    "隨機選一集": "Random episode",
+    "🗣 ELLLO 聽力課（+15 分）": "🗣 ELLLO listening lesson (+15 min)",
+    "隨機一課 ELLLO 英文對話，有些附影片，\n附逐字稿。聽完後做這一課的測驗，\n答對 80% 通過。":
+        "A random ELLLO English conversation, some with\nvideo, with transcript. After listening, take\nits quiz. Pass with 80% correct.",
+    "隨機選一課": "Random lesson",
+    "🎬 看教學影片": "🎬 Watch an educational video",
+    "從 Kurzgesagt、TED-Ed 隨機挑一部\n5～15 分鐘的影片。不能快轉、要保持在\n最前面，看滿 90%。":
+        "A random 5-15 min video from Kurzgesagt or\nTED-Ed. No skipping, keep it in front,\nwatch at least 90%.",
+    "隨機選一部影片": "Random video",
+    "📝 英文單字測驗": "📝 English vocabulary quiz",
+    "10 題 TOEFL / GRE 單字選擇題，\n答對 8 題以上通過。": "10 TOEFL / GRE multiple-choice word questions.\nPass with 8 or more correct.",
+    "開始測驗": "Start quiz",
+    "選一種方式開始。": "Pick a way to start.",
+    "關閉": "Close",
+    "今天的方案裡沒有任何額度。": "Today's plan has no allowances.",
+    "今天的次數已經用完了，下次重置後再來。": "You've used all of today's tries. Come back after the next reset.",
+    "上一次測驗沒通過，{n} 分鐘後可以再考；也可以先看影片。":
+        "You didn't pass the last quiz. You can retry in {n} min, or watch a video now.",
+    "正在從 BBC 6 Minute English 隨機挑一集…": "Picking a random BBC 6 Minute English episode…",
+    "正在從 ELLLO 隨機挑一課…": "Picking a random ELLLO lesson…",
+    "連不上引擎：{e}": "Can't reach the engine: {e}",
+    "失敗": "Failed",
+    "再試一次": "Try again",
+    "本週問題：{q}": "This week's question (not scored): {q}",
+    "影片＋音訊": "Video + audio",
+    "音訊": "Audio",
+    "　·　測驗 {n} 題": "  ·  Quiz: {n} questions",
+    "▶ 開始": "▶ Start",
+    "換一集": "Another episode",
+    "換一課": "Another lesson",
+    "正在隨機挑選 5～15 分鐘的影片…": "Picking a random 5-15 min video…",
+    "▶ 開始觀看": "▶ Start watching",
+    "換一部": "Another video",
+    "已在瀏覽器開啟播放頁。": "Opened the player in your browser.",
+    "完成後會自動加時，這個視窗可以關掉了。BBC / ELLLO 聽完後，測驗會直接出現在播放頁上。播放期間只有播放頁能看 YouTube，其他 YouTube 分頁仍會被封鎖。":
+        "Time is added automatically when you finish; you can close this window. For BBC / ELLLO, the quiz appears on the player page after listening. While playing, only the player page can show YouTube; other YouTube tabs stay blocked.",
+    "第 {i} / {n} 題": "Question {i} / {n}",
+    "上一題": "Previous",
+    "下一題": "Next",
+    "交卷": "Submit",
+    "通過！{correct} / {total} 題，{target} 今天 +{bonus} 分鐘。": "Passed! {correct} / {total} correct. {target} gets +{bonus} min today.",
+    "答得太快了（平均每題不到 3 秒），這次不算。10 分鐘後可以再考。":
+        "Too fast (under 3 seconds per question on average), so this doesn't count. You can retry in 10 min.",
+    "答對 {correct} / {total} 題，需要 {need} 題。10 分鐘後可以再考。":
+        "{correct} / {total} correct; {need} needed. You can retry in 10 min.",
+    "答錯的單字：": "Words you missed:",
+    "• {word}：{definition}": "• {word}: {definition}",
+}

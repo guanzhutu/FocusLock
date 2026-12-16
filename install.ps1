@@ -50,6 +50,8 @@ if ($st -and -not $wasLocked) {
 New-Item -ItemType Directory -Force (Join-Path $app 'focuslock') | Out-Null
 Copy-Item (Join-Path $src '*.py'), (Join-Path $src 'blocked.html'), (Join-Path $src 'earn.html') (Join-Path $app 'focuslock') -Force
 New-Item -ItemType Directory -Force (Join-Path $app 'focuslock\icons') | Out-Null
+New-Item -ItemType Directory -Force (Join-Path $app 'focuslock\lang_en') | Out-Null
+Copy-Item (Join-Path $src 'lang_en\*.py') (Join-Path $app 'focuslock\lang_en') -Force   # 英文翻譯
 Copy-Item (Join-Path $src 'icons\*') (Join-Path $app 'focuslock\icons') -Force   # 系統匣圖示（網站圖示第一次使用時下載）
 Remove-Item (Join-Path $app 'focuslock\agent.ps1') -ErrorAction SilentlyContinue   # 舊版 PowerShell 小幫手
 Write-Host "程式已複製到 $app"

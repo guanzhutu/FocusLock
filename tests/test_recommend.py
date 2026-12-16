@@ -46,9 +46,10 @@ class RecommendTest(unittest.TestCase):
     def test_grouping_and_average(self):
         r = self.rows(exceptions=["music.youtube.com"])
         self.assertAlmostEqual(r["youtube.com"]["avg"], 3 * 3600)      # (2+1+3)/2 小時，不含 Music
-        self.assertEqual(r["youtube.com"]["suggest"], "allowance")
-        self.assertEqual(r["youtube.com"]["minutes"], 90)              # 平均的一半
-        self.assertEqual(r["discord.exe"]["suggest"], "allowance")
+        self.assertEqual(r["youtube.com"]["suggest"], "none")           # 全部預設不處理，使用者自己挑
+        self.assertTrue(r["youtube.com"]["known"])                      # 常見分心照樣標 ★
+        self.assertEqual(r["youtube.com"]["minutes"], 90)              # 改成每日額度時預填平均的一半
+        self.assertEqual(r["discord.exe"]["suggest"], "none")
 
     def test_unknown_items_default_none(self):
         r = self.rows()

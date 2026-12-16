@@ -1,6 +1,8 @@
 """常用網站目錄：給介面的勾選式挑選器用。每一項是 (網域, 顯示名稱)。"""
 from __future__ import annotations
 
+from focuslock.i18n import t
+
 SITE_CATEGORIES: list[tuple[str, list[tuple[str, str]]]] = [
     ("社群", [
         ("facebook.com", "Facebook"), ("instagram.com", "Instagram"), ("threads.net", "Threads"),
@@ -76,11 +78,27 @@ def all_catalog_apps() -> set[str]:
     return {a for _, items in APP_CATEGORIES for a, _ in items}
 
 
+# 顯示用（資料結構裡是中文；介面顯示時要經過下面這些函式，英文模式才會翻譯）
+def category_label(name: str) -> str:
+    """分類名稱（社群、聊天、影音…）的顯示文字。"""
+    return t(name)
+
+
+def item_label(name: str) -> str:
+    """SITE_CATEGORIES / APP_CATEGORIES 裡顯示名稱的目前語言版本（巴哈姆特 → Bahamut）。"""
+    return t(name)
+
+
+def exception_presets() -> list[tuple[str, str, str]]:
+    """EXCEPTION_PRESETS 的目前語言版本：(規則, 顯示名稱, 說明)。"""
+    return [(rule, t(name), t(desc)) for rule, name, desc in EXCEPTION_PRESETS]
+
+
 def site_label(domain: str) -> str:
     for _, items in SITE_CATEGORIES:
         for d, name in items:
             if d == domain:
-                return name
+                return t(name)
     return ""
 
 
@@ -88,5 +106,5 @@ def app_label(exe: str) -> str:
     for _, items in APP_CATEGORIES:
         for a, name in items:
             if a == exe:
-                return name
+                return t(name)
     return ""

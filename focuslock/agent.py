@@ -135,13 +135,20 @@ def is_block_page(url: str) -> bool:
     return "blocked.html" in url.lower() and "focuslock" in url.lower()
 
 
+def block_page_url(host: str) -> str:
+    """本機封鎖頁的網址；英文介面加上 &lang=en（blocked.html 會照這個顯示英文）。"""
+    from focuslock import i18n
+    url = BLOCK_PAGE.as_uri() + "?site=" + quote(host, safe="")
+    return url + "&lang=en" if i18n.LANG == "en" else url
+
+
 def go_block_page(reader, hwnd, host: str) -> bool:
     """把前景視窗目前的分頁導到 FocusLock 的本機封鎖頁（不經網路，網站的離線快取攔不到）。"""
     if u32.GetForegroundWindow() != hwnd:
         return False
     key_combo(0x11, 0x4C)                      # Ctrl+L：選取網址列
     time.sleep(0.15)
-    if not reader.set_url(hwnd, BLOCK_PAGE.as_uri() + "?site=" + quote(host, safe="")):
+    if not reader.set_url(hwnd, block_page_url(host)):
         key_combo(0x1B)                        # Esc：還原網址列
         return False
     time.sleep(0.05)
@@ -413,6 +420,8 @@ class Agent:
             if self.tray:
                 self.tray.update(None)
             return False
+        from focuslock.i18n import set_lang
+        set_lang(st.get("lang", "zh"))                  # 通知、系統匣、浮動計時器跟著介面語言
         if self.tray:
             self.tray.update(st)
         self.allowances = list(st.get("allowances", []))     # 這份狀態已經包含之前回報的使用量

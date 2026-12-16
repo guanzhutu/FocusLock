@@ -15,6 +15,8 @@ import time
 from ctypes import wintypes
 from pathlib import Path
 
+from focuslock.i18n import t
+
 log = logging.getLogger("focuslock.agent")
 
 u32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -34,6 +36,7 @@ TPM_RIGHTBUTTON, TPM_RETURNCMD, TPM_NONOTIFY = 0x2, 0x100, 0x80
 IMAGE_ICON, LR_LOADFROMFILE = 1, 0x10
 SW_RESTORE = 9
 GUI_TITLE = "FocusLock 專注鎖"
+GUI_TITLES = (GUI_TITLE, "FocusLock")     # 中文 / 英文介面的視窗標題
 
 ICON_DIR = Path(__file__).resolve().parent / "icons"
 
@@ -79,36 +82,37 @@ k32.GetModuleHandleW.restype = wintypes.HMODULE
 def _fmt_left(sec: float) -> str:
     sec = max(0, int(sec))
     if sec < 60:
-        return f"{sec} 秒"
+        return t("{n} 秒", n=sec)
     m = sec // 60
-    return f"{m // 60} 小時 {m % 60} 分" if m >= 60 else f"{m} 分"
+    return t("{h} 小時 {m} 分", h=m // 60, m=m % 60) if m >= 60 else t("{m} 分", m=m)
 
 
 def describe(st: dict | None) -> tuple[str, list[str], bool, bool]:
     """(標題, 額度各行, 是否封鎖中, 有沒有用完的額度)。給選單和提示文字用（不需要視窗，方便測試）。"""
     if not st:
-        return "FocusLock：背景引擎沒有在執行", [], False, False
+        return t("FocusLock：背景引擎沒有在執行"), [], False, False
     from focuslock.catalog import app_label, site_label
     enforcing = bool(st.get("enforcing", st.get("locked")))
     if enforcing:
-        head = f"🔒 封鎖中　剩 {_fmt_left(st.get('remaining', 0))}" if st.get("locked") else "🔒 額度用完（封鎖中）"
+        head = (t("🔒 封鎖中　剩 {left}", left=_fmt_left(st.get("remaining", 0))) if st.get("locked")
+                else t("🔒 額度用完（封鎖中）"))
     else:
-        head = "🔓 自由時間"
+        head = t("🔓 自由時間")
     lines, out = [], False
     for a in st.get("allowances", []):
         name = (site_label(a["target"]) if a["kind"] == "site" else app_label(a["target"])) or a["target"]
         left = a.get("limit", a["minutes"] * 60) - a.get("used", 0)
         if a.get("exhausted"):
-            lines.append(f"{name}　已用完")
+            lines.append(t("{name}　已用完", name=name))
             out = True
         else:
-            lines.append(f"{name}　剩 {_fmt_left(left)}")
+            lines.append(t("{name}　剩 {left}", name=name, left=_fmt_left(left)))
     return head, lines, enforcing, out
 
 
 def tooltip(st: dict | None) -> str:
     head, lines, _, _ = describe(st)
-    text = "FocusLock　" + head.replace("🔒 ", "").replace("🔓 ", "")
+    text = t("FocusLock　") + head.replace("🔒 ", "").replace("🔓 ", "")
     if lines:
         text += "\n" + "\n".join(lines[:4]) + ("\n…" if len(lines) > 4 else "")
     return text[:127]
@@ -128,7 +132,9 @@ def open_gui(action: str = "open") -> None:
         p.write_text(json.dumps({"action": action, "ts": time.time()}), encoding="utf-8")
     except OSError:
         pass
-    hwnd = u32.FindWindowW(None, GUI_TITLE)
+    hwnd = None
+    for title in GUI_TITLES:
+        hwnd = hwnd or u32.FindWindowW(None, title)
     if hwnd:
         u32.ShowWindow(hwnd, SW_RESTORE)
         u32.SetForegroundWindow(hwnd)
@@ -235,15 +241,16 @@ class Tray:
         head, lines, _, out = describe(st)
         items = [(0, head, False)] + [(0, "　" + ln, False) for ln in lines]
         items.append((-1, "", False))
-        items.append((1, "開啟 FocusLock", True))
-        items.append((2, "🎓 換時間…", bool(st)))
+        items.append((1, t("開啟 FocusLock"), True))
+        items.append((2, t("🎓 換時間…"), bool(st)))
         left = (st or {}).get("allowance_tokens_left", 0)
-        items.append((3, f"🎟 使用額度券…（本週剩 {left} 張）" if out else "🎟 額度券（目前沒有用完的額度）", bool(st) and out))
-        items.append((4, "📊 使用時間", True))
+        items.append((3, t("🎟 使用額度券…（本週剩 {n} 張）", n=left) if out else t("🎟 額度券（目前沒有用完的額度）"),
+                      bool(st) and out))
+        items.append((4, t("📊 使用時間"), True))
         ov = getattr(self, "overlay", None)
         if ov is not None:
             items.append((-1, "", False))
-            items.append((5, ("✓ " if ov.enabled else "　") + "浮動計時器（剩 10 分鐘時出現在右下角）", True))
+            items.append((5, ("✓ " if ov.enabled else "　") + t("浮動計時器（剩 10 分鐘時出現在右下角）"), True))
         return items
 
     def _menu(self) -> None:

@@ -15,6 +15,8 @@ import threading
 from ctypes import wintypes
 from pathlib import Path
 
+from focuslock.i18n import t
+
 log = logging.getLogger("focuslock.agent")
 
 SHOW_SECONDS = 10 * 60          # 剩這麼多以內才出現（平常不打擾）
@@ -55,7 +57,7 @@ def timer_text(exe: str, site: str, allowances, extra_sites=None, extra_apps=Non
     if best is None or best[0] > SHOW_SECONDS:
         return None
     left, name = best
-    return f"{name}　剩 {fmt_left(left)}", left <= WARN_SECONDS
+    return t("{name}　剩 {left}", name=name, left=fmt_left(left)), left <= WARN_SECONDS
 
 
 # ---------------------------------------------------------------- 設定（開 / 關）

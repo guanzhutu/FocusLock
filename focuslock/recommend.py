@@ -3,8 +3,8 @@
 規則：
 * 看最近 N 天（預設 7 天）有紀錄的日子，算每個網站 / 程式的「平均每天」使用時間。
 * 平均每天少於 MIN_AVG_MINUTES 分鐘的不列出來。
-* 目錄裡的常見分心網站 / 程式：預設建議「每日額度」，分鐘數約為目前平均的一半（四捨五入到 5 分）。
-* 其他（可能是工作用的）：列出來但預設「不處理」，由使用者自己決定。
+* 全部預設「不處理」，由使用者自己決定要不要限制（使用者的選擇）；常見分心項目標 ★。
+* 建議分鐘數約為目前平均的一半（四捨五入到 5 分），改成「每日額度」時預先填好。
 * 瀏覽器、檔案總管、FocusLock 本身、例外網站永遠不推薦。
 """
 from __future__ import annotations
@@ -14,6 +14,7 @@ from datetime import date
 from focuslock import usage as U
 from focuslock.catalog import NEVER_SUGGEST_APPS, all_catalog_apps, all_catalog_sites, app_label, site_label
 from focuslock.core import site_matches, url_is_excepted
+from focuslock.i18n import t
 
 MIN_AVG_MINUTES = 5
 
@@ -77,10 +78,15 @@ def build(summary: dict, blocked_sites=(), blocked_apps=(), allowances=(), excep
     return rows
 
 
+def status_label(status: str) -> str:
+    """row["status"]（"已封鎖" / "已有額度" / ""，是比對用的固定值）的顯示文字。"""
+    return t(status) if status else ""
+
+
 def _row(kind, target, label, total, n, known, blocked, allowed) -> dict:
     avg = total / n
     status = "已封鎖" if blocked else ("已有額度" if allowed else "")
     return {"kind": kind, "target": target, "label": label or target, "avg": avg, "total": total,
             "known": known, "status": status,
-            "suggest": "none" if status or not known else "allowance",
+            "suggest": "none",                 # 全部預設不處理，使用者自己挑
             "minutes": suggested_minutes(avg)}

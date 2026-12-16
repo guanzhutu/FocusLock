@@ -19,6 +19,8 @@ from ctypes import wintypes
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from focuslock.i18n import t
+
 from focuslock.common import DEV, data_dir
 
 IDLE_LIMIT = 300          # 秒；超過這麼久沒輸入就不計時（全螢幕 / 播放影片除外）
@@ -69,8 +71,8 @@ def fmt(sec: float) -> str:
     m = int(sec // 60)
     h, m = divmod(m, 60)
     if h:
-        return f"{h} 小時 {m} 分"
-    return f"{m} 分" if m else ("< 1 分" if sec > 0 else "0 分")
+        return t("{h} 小時 {m} 分", h=h, m=m)
+    return t("{m} 分", m=m) if m else (t("< 1 分") if sec > 0 else t("0 分"))
 
 
 def top(d: dict, key: str, n: int = 10) -> list[tuple[str, float]]:

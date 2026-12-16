@@ -23,12 +23,19 @@
 <body>
   <div class="card">
     <div class="lock">🔒</div>
-    <h1><span class="site" id="site">這個網站</span> 封鎖中</h1>
-    <p>專注時間還沒結束。封鎖結束後，這個分頁會自動回到原本的頁面。</p>
+    <h1 id="h"><span class="site" id="site">這個網站</span> 封鎖中</h1>
+    <p id="msg">專注時間還沒結束。封鎖結束後，這個分頁會自動回到原本的頁面。</p>
   </div>
 <script>
-  var s = new URLSearchParams(location.search).get("site");
-  if (s) { document.getElementById("site").textContent = s; document.title = "FocusLock 封鎖中：" + s; }
+  var q = new URLSearchParams(location.search);
+  var s = q.get("site");
+  if (q.get("lang") === "en") {
+    document.documentElement.lang = "en";
+    document.title = "FocusLock: blocked";
+    document.getElementById("h").innerHTML = '<span class="site" id="site">This site</span> is blocked';
+    document.getElementById("msg").textContent = "Focus time isn't over yet. When the block ends, this tab will go back to the original page.";
+    if (s) { document.getElementById("site").textContent = s; document.title = "FocusLock: " + s + " is blocked"; }
+  } else if (s) { document.getElementById("site").textContent = s; document.title = "FocusLock 封鎖中：" + s; }
 </script>
 </body>
 </html>

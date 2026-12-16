@@ -21,6 +21,9 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
 
+from focuslock import i18n
+from focuslock.i18n import t
+
 TOKENS_PER_WEEK = 3                   # 每週重置券張數（每週一補充）
 ALLOWANCE_TOKENS_PER_WEEK = 3         # 每週額度重置券張數（每週一補充；用完只能學習換時間）
 UNLOCK_TOKENS_PER_WEEK = 3            # 每週解鎖券張數：取消 / 改時間「特定日期的預定封鎖」才要用
@@ -164,16 +167,38 @@ def url_is_excepted(url: str, exceptions) -> bool:
 
 
 # ---------------------------------------------------------------- 定時封鎖
-WEEKDAY_NAMES = "一二三四五六日"     # datetime.weekday()：0 = 週一
+WEEKDAY_NAMES = "一二三四五六日"     # datetime.weekday()：0 = 週一（中文；顯示用 weekday_name()）
+WEEKDAY_NAMES_EN = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+# 系統自動取的名稱（存檔裡是中文）；顯示時翻譯
+DEFAULT_NAMES = ("預設清單", "預設", "未命名清單", "未命名方案")
+
+
+def weekday_name(i: int) -> str:
+    """目前語言的星期簡稱（0 = 週一）：中文「一」、英文「Mon」。"""
+    return WEEKDAY_NAMES_EN[i] if i18n.LANG == "en" else WEEKDAY_NAMES[i]
+
+
+def weekday_names() -> list[str]:
+    return [weekday_name(i) for i in range(7)]
+
+
+def join_items(items) -> str:
+    """顯示用的列舉：中文用「、」，英文用「, 」。"""
+    return t("、").join(items)
+
+
+def display_name(name: str) -> str:
+    """清單 / 方案名稱的顯示文字：系統預設的名稱（預設清單、預設…）會翻譯，使用者取的名稱照原樣。"""
+    return t(name) if name in DEFAULT_NAMES else name
 
 
 def parse_hm(s: str) -> tuple[int, int]:
     try:
         h, m = (int(x) for x in str(s).strip().split(":"))
     except ValueError:
-        raise RuleError(f"時間格式不正確：{s}（請用 HH:MM）") from None
+        raise RuleError(t("時間格式不正確：{value}（請用 HH:MM）", value=s)) from None
     if not (0 <= h <= 23 and 0 <= m <= 59):
-        raise RuleError(f"時間超出範圍：{s}")
+        raise RuleError(t("時間超出範圍：{value}", value=s))
     return h, m
 
 
@@ -182,37 +207,49 @@ def normalize_schedule(d: dict) -> dict:
     sh, sm = parse_hm(d.get("start", ""))
     eh, em = parse_hm(d.get("end", ""))
     if (sh, sm) == (eh, em):
-        raise RuleError("開始和結束時間不能一樣")
+        raise RuleError(t("開始和結束時間不能一樣"))
     base = {"start": f"{sh:02d}:{sm:02d}", "end": f"{eh:02d}:{em:02d}", "list": str(d.get("list") or DEFAULT_LIST)}
     if d.get("date"):
         try:
             day = datetime.strptime(str(d["date"]), "%Y-%m-%d").date()
         except ValueError:
-            raise RuleError(f"日期格式不正確：{d['date']}") from None
+            raise RuleError(t("日期格式不正確：{value}", value=d['date'])) from None
         return {"date": day.isoformat(), **base}
     days = sorted({int(x) for x in d.get("days", []) if 0 <= int(x) <= 6})
     if not days:
-        raise RuleError("請至少選一天")
+        raise RuleError(t("請至少選一天"))
     return {"days": days, **base}
+
+
+_DAY_WORDS_EN = {"每天": "Every day", "平日": "Weekdays", "週末": "Weekends"}
+
+
+def _day_word(zh: str) -> str:
+    # 不經過 t()：「每天」這類短字在其他畫面有不同的英文（例如「每天 07:00 重置」），共用 key 會互相蓋掉
+    return _DAY_WORDS_EN[zh] if i18n.LANG == "en" else zh
 
 
 def describe_days(days: list[int]) -> str:
     s = set(days)
     if s == set(range(7)):
-        return "每天"
+        return _day_word("每天")
     if s == {0, 1, 2, 3, 4}:
-        return "平日"
+        return _day_word("平日")
     if s == {5, 6}:
-        return "週末"
-    return "週" + "、".join(WEEKDAY_NAMES[d] for d in sorted(s))
+        return _day_word("週末")
+    return t("週{days}", days=join_items(weekday_name(d) for d in sorted(s)))
 
 
 def describe_schedule(sc: dict) -> str:
-    over = "（隔天）" if sc["end"] <= sc["start"] else ""
+    if sc["end"] <= sc["start"]:
+        span = t("{start}–（隔天）{end}", start=sc["start"], end=sc["end"])
+    else:
+        span = f"{sc['start']}–{sc['end']}"
     if sc.get("date"):
         day = datetime.strptime(sc["date"], "%Y-%m-%d").date()
-        return f"{day.month}/{day.day}（{WEEKDAY_NAMES[day.weekday()]}） {sc['start']}–{over}{sc['end']}"
-    return f"{describe_days(sc['days'])} {sc['start']}–{over}{sc['end']}"
+        return t("{month}/{day}（{weekday}） {span}", month=day.month, day=day.day,
+                 weekday=weekday_name(day.weekday()), span=span)
+    return f"{describe_days(sc['days'])} {span}"
 
 
 def schedule_windows(sc: dict, ts: float) -> list[tuple[float, float]]:
@@ -286,23 +323,23 @@ def next_midnight(ts: float) -> float:
 def normalize_allowance(d: dict) -> dict:
     kind = d.get("kind", "site")
     if kind not in ("site", "app"):
-        raise RuleError("額度類型只能是網站或程式")
+        raise RuleError(t("額度類型只能是網站或程式"))
     target = normalize_site(d.get("target", "")) if kind == "site" else normalize_app(d.get("target", ""))
     if not target:
-        raise RuleError("請輸入正確的網站（例如 youtube.com）或程式（例如 discord.exe）")
+        raise RuleError(t("請輸入正確的網站（例如 youtube.com）或程式（例如 discord.exe）"))
     if kind == "app" and target in PROTECTED_APPS:
-        raise RuleError(f"{target} 是系統必要程式，不能設定額度")
+        raise RuleError(t("{target} 是系統必要程式，不能設定額度", target=target))
     try:
         minutes = int(d.get("minutes", 0))
     except (TypeError, ValueError):
-        raise RuleError("分鐘數請輸入整數") from None
+        raise RuleError(t("分鐘數請輸入整數")) from None
     if not 1 <= minutes <= 24 * 60:
-        raise RuleError("每日額度需介於 1 到 1440 分鐘")
+        raise RuleError(t("每日額度需介於 1 到 1440 分鐘"))
     return {"kind": kind, "target": target, "minutes": minutes}
 
 
 def describe_allowance(a: dict) -> str:
-    return f"{a['target']} 每天 {a['minutes']} 分鐘"
+    return t("{target} 每天 {minutes} 分鐘", target=a["target"], minutes=a["minutes"])
 
 
 # ---------------------------------------------------------------- 狀態
@@ -334,6 +371,7 @@ class State:
     unlock_tokens_used: list[float] = field(default_factory=list)      # 解鎖券的使用時間
     allowance_resets: dict = field(default_factory=dict)  # {"date": 額度日, "items": {"kind|target": [重置時的已用秒數, ...]}}
     clock_offset: float = 0.0
+    lang: str = "zh"                                      # 介面語言（zh / en）：引擎訊息、小幫手通知跟著用
     last_seen: float = 0.0
     # ---- 舊版欄位（只用來轉換舊資料；也方便測試直接給 sites / apps）----
     sites: list[str] | None = None
@@ -382,6 +420,8 @@ class Controller:
                  allowance_tokens_per_week: int = ALLOWANCE_TOKENS_PER_WEEK):
         self.s = state
         self.allowance_tokens_per_week = allowance_tokens_per_week
+        from focuslock import i18n
+        i18n.set_lang(state.lang)
         self._wall = wall
         self._mono = mono
         self.tokens_per_week = tokens_per_week
@@ -446,13 +486,14 @@ class Controller:
         for lst in self.s.lists:
             if lst["id"] == list_id:
                 return lst
-        raise RuleError("找不到這份清單")
+        raise RuleError(t("找不到這份清單"))
 
     def list_name(self, list_id: str) -> str:
+        """顯示用的清單名稱（系統預設名稱會翻譯）。"""
         try:
-            return self.get_list(list_id)["name"]
+            return display_name(self.get_list(list_id)["name"])
         except RuleError:
-            return "（已刪除的清單）"
+            return t("（已刪除的清單）")
 
     # ---- 番茄鐘 ----
     def _pomodoro_phase(self, now: float):
@@ -601,16 +642,16 @@ class Controller:
         out = []
         for lid, end in self.s.timers.items():
             if end > now:
-                out.append(f"倒數：{self.list_name(lid)}")
+                out.append(t("倒數：{name}", name=self.list_name(lid)))
         ph = self._pomodoro_phase(now)
         if ph:
-            names = "、".join(self.list_name(x) for x in self.s.pomodoro["lists"])
-            out.append(f"番茄鐘第 {ph[1]}/{self.s.pomodoro['rounds']} 輪"
-                       f"{'專注中' if ph[0] else '休息中'}：{names}")
+            names = join_items(self.list_name(x) for x in self.s.pomodoro["lists"])
+            tpl = "番茄鐘第 {round}/{rounds} 輪專注中：{names}" if ph[0] else "番茄鐘第 {round}/{rounds} 輪休息中：{names}"
+            out.append(t(tpl, round=ph[1], rounds=self.s.pomodoro["rounds"], names=names))
         for sc, _ in self._active_windows(now):
-            out.append(f"定時 {describe_schedule(sc)}：{self.list_name(sc['list'])}")
+            out.append(t("定時 {schedule}：{name}", schedule=describe_schedule(sc), name=self.list_name(sc["list"])))
         for a in self.exhausted_allowances():
-            out.append(f"額度用完：{a['target']}")
+            out.append(t("額度用完：{target}", target=a["target"]))
         return out
 
     def status(self) -> dict:
@@ -658,6 +699,7 @@ class Controller:
             "next_reset_wall": to_wall(self.next_allowance_reset()),
             "tokens_left": self.tokens_left(),
             "tokens_per_week": self.tokens_per_week,
+            "lang": self.s.lang,
             "allowance_tokens_left": self.allowance_tokens_left(),
             "unlock_tokens_left": self.unlock_tokens_left(),
             "unlock_tokens_per_week": UNLOCK_TOKENS_PER_WEEK,
@@ -680,7 +722,8 @@ class Controller:
         if self.list_lock_end(list_id):
             removed = [x for k in ("sites", "apps", "keywords") for x in lst[k] if x not in new[k]]
             if removed:
-                raise RuleError(f"「{lst['name']}」鎖定中，只能新增，不能移除：" + "、".join(removed))
+                raise RuleError(t("「{name}」鎖定中，只能新增，不能移除：{items}",
+                                  name=display_name(lst["name"]), items=join_items(removed)))
         lst.update(name=name, **new)
         return list_id
 
@@ -691,12 +734,12 @@ class Controller:
 
     def delete_list(self, list_id: str) -> None:
         if len(self.s.lists) <= 1:
-            raise RuleError("至少要保留一份清單")
+            raise RuleError(t("至少要保留一份清單"))
         lst = self.get_list(list_id)
         if self.list_lock_end(list_id):
-            raise RuleError(f"「{lst['name']}」鎖定中，不能刪除")
+            raise RuleError(t("「{name}」鎖定中，不能刪除", name=display_name(lst["name"])))
         if self.s.pomodoro and list_id in self.s.pomodoro["lists"]:
-            raise RuleError(f"「{lst['name']}」正在番茄鐘中，不能刪除")
+            raise RuleError(t("「{name}」正在番茄鐘中，不能刪除", name=display_name(lst["name"])))
         self.s.lists.remove(lst)
         self.s.schedules = [sc for sc in self.s.schedules if sc["list"] != list_id]
         self.s.timers.pop(list_id, None)
@@ -706,7 +749,7 @@ class Controller:
         for lid in ids:
             lst = self.get_list(lid)
             if not (lst["sites"] or lst["apps"] or lst["keywords"]):
-                raise RuleError(f"「{lst['name']}」是空的，請先加入要封鎖的網站、程式或關鍵字")
+                raise RuleError(t("「{name}」是空的，請先加入要封鎖的網站、程式或關鍵字", name=display_name(lst["name"])))
         return ids
 
     # ---- 操作：倒數 / 封鎖到 ----
@@ -715,7 +758,7 @@ class Controller:
         直接把結束時間設成那個時間（只會延長、不會縮短），而不是在原本的結束時間上再加。"""
         total = float(minutes) * 60 + float(seconds)
         if not (MIN_BLOCK_SECONDS <= total <= MAX_BLOCK_MINUTES * 60):
-            raise RuleError(f"封鎖時間需介於 {MIN_BLOCK_SECONDS} 秒到 {MAX_BLOCK_MINUTES // 1440} 天之間")
+            raise RuleError(t("封鎖時間需介於 {min} 秒到 {max} 天之間", min=MIN_BLOCK_SECONDS, max=MAX_BLOCK_MINUTES // 1440))
         ids = self._check_lists(lists)
         now = self.now()
         new_end = now + total
@@ -723,8 +766,8 @@ class Controller:
             later = [lid for lid in ids if self.s.timers.get(lid, 0) >= new_end]
             if later and len(later) == len(ids):
                 left = self.s.timers[later[0]] - now
-                raise RuleError(f"目前的封鎖還有 {int(left // 3600)} 小時 {int(left % 3600 // 60)} 分，"
-                                "已經比你選的時間更晚結束了（封鎖只能延長，不能縮短）")
+                raise RuleError(t("目前的封鎖還有 {h} 小時 {m} 分，已經比你選的時間更晚結束了（封鎖只能延長，不能縮短）",
+                                  h=int(left // 3600), m=int(left % 3600 // 60)))
         for lid in ids:
             cur = self.s.timers.get(lid, 0.0)
             if until or cur <= now:
@@ -738,11 +781,11 @@ class Controller:
         try:
             work_min, break_min, rounds = int(work_min), int(break_min), int(rounds)
         except (TypeError, ValueError):
-            raise RuleError("番茄鐘的時間和輪數請輸入整數") from None
+            raise RuleError(t("番茄鐘的時間和輪數請輸入整數")) from None
         if not (1 <= work_min <= 240 and 1 <= break_min <= 120 and 1 <= rounds <= 12):
-            raise RuleError("番茄鐘：專注 1–240 分、休息 1–120 分、1–12 輪")
+            raise RuleError(t("番茄鐘：專注 1–240 分、休息 1–120 分、1–12 輪"))
         if self.s.pomodoro and self._pomodoro_phase(self.now()):
-            raise RuleError("已經有一個番茄鐘在進行中")
+            raise RuleError(t("已經有一個番茄鐘在進行中"))
         ids = self._check_lists(lists)
         self.s.pomodoro = {"lists": ids, "start": self.now(), "work": work_min * 60,
                            "break": break_min * 60, "rounds": rounds}
@@ -758,29 +801,30 @@ class Controller:
             self.get_list(sc["list"])          # 清單要存在
         reserved = [sc for sc in self.s.schedules if sc not in uniq and sc.get("date") and oneoff_end(sc) > self.now()]
         if reserved:
-            raise RuleError("預定封鎖要用解鎖券才能取消或改時間：" + "、".join(describe_schedule(sc) for sc in reserved))
+            raise RuleError(t("預定封鎖要用解鎖券才能取消或改時間：{items}",
+                               items=join_items(describe_schedule(sc) for sc in reserved)))
         removed = [sc for sc in self.s.schedules if sc not in uniq and self.list_lock_end(sc["list"])]
         if removed:
-            raise RuleError("鎖定中的清單只能新增定時，不能刪除或修改："
-                            + "、".join(describe_schedule(sc) for sc in removed))
+            raise RuleError(t("鎖定中的清單只能新增定時，不能刪除或修改：{items}",
+                              items=join_items(describe_schedule(sc) for sc in removed)))
         for sc in uniq:
             if sc not in self.s.schedules:
                 self._check_lists([sc["list"]])
                 if sc.get("date") and oneoff_end(sc) <= self.now():
-                    raise RuleError(f"這個時段已經過去了：{describe_schedule(sc)}")
+                    raise RuleError(t("這個時段已經過去了：{schedule}", schedule=describe_schedule(sc)))
         self.s.schedules = uniq
 
     def cancel_reservation(self, sc: dict) -> dict:
         """用一張解鎖券取消一個還沒開始的預定封鎖（改時間 = 取消舊的再新增）。進行中的只能用重置券。"""
         sc = normalize_schedule(sc)
         if not sc.get("date") or sc not in self.s.schedules:
-            raise RuleError("找不到這個預定封鎖")
+            raise RuleError(t("找不到這個預定封鎖"))
         st, en = oneoff_window(sc)
         now = self.now()
         if st <= now < en:
-            raise RuleError("這個預定封鎖已經開始了，只能用重置券結束")
+            raise RuleError(t("這個預定封鎖已經開始了，只能用重置券結束"))
         if self.unlock_tokens_left() <= 0:
-            raise RuleError("本週的解鎖券用完了（下週一補充），這個預定封鎖會照計畫進行")
+            raise RuleError(t("本週的解鎖券用完了（下週一補充），這個預定封鎖會照計畫進行"))
         self.s.unlock_tokens_used = [t for t in self.s.unlock_tokens_used if t >= now - 60 * 86400] + [now]
         self.s.schedules = [x for x in self.s.schedules if x != sc]
         return sc
@@ -791,9 +835,9 @@ class Controller:
         if sc.get("date"):
             st, en = oneoff_window(sc)
             if en - st > 24 * 3600:
-                raise RuleError("預定封鎖最長 24 小時")
+                raise RuleError(t("預定封鎖最長 24 小時"))
         if sc in self.s.schedules:
-            raise RuleError("已經有一模一樣的時段了")
+            raise RuleError(t("已經有一模一樣的時段了"))
         self.set_schedules(self.s.schedules + [sc])
         return sc
 
@@ -805,7 +849,7 @@ class Controller:
         for p in self.s.allowance_profiles:
             if p["id"] == pid:
                 return p
-        raise RuleError("找不到這個額度方案")
+        raise RuleError(t("找不到這個額度方案"))
 
     def profile_items(self, pid: str) -> list[dict]:
         try:
@@ -873,18 +917,18 @@ class Controller:
     def delete_profile(self, pid: str) -> None:
         p = self.get_profile(pid)
         if len(self.s.allowance_profiles) <= 1:
-            raise RuleError("至少要保留一個額度方案")
+            raise RuleError(t("至少要保留一個額度方案"))
         if pid in self.s.profile_days:
-            raise RuleError(f"「{p['name']}」還被設定在平日或假日使用，請先改用別的方案")
+            raise RuleError(t("「{name}」還被設定在平日或假日使用，請先改用別的方案", name=display_name(p["name"])))
         if self.s.profile_override and self.s.profile_override["profile"] == pid:
-            raise RuleError(f"「{p['name']}」正在臨時使用中，請先取消臨時切換")
+            raise RuleError(t("「{name}」正在臨時使用中，請先取消臨時切換", name=display_name(p["name"])))
         self.s.allowance_profiles.remove(p)
 
     def set_profile_days(self, days) -> None:
         """days：週一～週日各用哪個方案 id（7 個）。"""
         days = list(days)
         if len(days) != 7:
-            raise RuleError("需要指定週一到週日的方案")
+            raise RuleError(t("需要指定週一到週日的方案"))
         for pid in days:
             self.get_profile(pid)
         self.s.profile_days = days
@@ -899,11 +943,11 @@ class Controller:
             try:
                 until_d = date.fromisoformat(str(until))
             except ValueError:
-                raise RuleError("結束日期格式不正確") from None
+                raise RuleError(t("結束日期格式不正確")) from None
             if until_d.isoformat() < self.today():
-                raise RuleError("結束日期不能早於今天")
+                raise RuleError(t("結束日期不能早於今天"))
             if until_d > date.fromisoformat(self.today()) + timedelta(days=366):
-                raise RuleError("臨時切換最長一年")
+                raise RuleError(t("臨時切換最長一年"))
             self.s.profile_override = {"profile": pid, "until": until_d.isoformat()}
         self._tighten_today()
 
@@ -957,17 +1001,17 @@ class Controller:
 
     def earn_open(self, kind: str, target: str, method: str = "video") -> str:
         if method not in ("video", "quiz", "bbc", "elllo"):
-            raise RuleError("不支援的換時間方式")
+            raise RuleError(t("不支援的換時間方式"))
         if method in ("quiz",) + LESSON_METHODS and self._mono() < getattr(self, "quiz_cooldown_until", 0):
             left = int((self.quiz_cooldown_until - self._mono()) // 60) + 1
-            raise RuleError(f"上一次測驗沒通過，請 {left} 分鐘後再試")
+            raise RuleError(t("上一次測驗沒通過，請 {n} 分鐘後再試", n=left))
         if self.earn_left() <= 0:
-            raise RuleError(f"今天已經換過 {self.s.earn_per_day} 次了，明天（下次重置後）再來")
+            raise RuleError(t("今天已經換過 {n} 次了，明天（下次重置後）再來", n=self.s.earn_per_day))
         a = next((x for x in self.s.allowances if x["kind"] == kind and x["target"] == target), None)
         if not a:
-            raise RuleError("今天的額度裡沒有這個項目")
+            raise RuleError(t("今天的額度裡沒有這個項目"))
         if not self.s.earn_channels:
-            raise RuleError("還沒有設定可以觀看的頻道")
+            raise RuleError(t("還沒有設定可以觀看的頻道"))
         self.earn = {"nonce": uuid.uuid4().hex, "kind": kind, "target": target, "method": method,
                      "bonus": EARN_BONUS_BY_METHOD.get(method, self.s.earn_bonus_minutes),
                      "video": None, "title": "",
@@ -977,7 +1021,7 @@ class Controller:
 
     def _earn_session(self, nonce: str) -> dict:
         if not self.earn_active() or self.earn["nonce"] != nonce:
-            raise RuleError("這次觀看已經失效，請從 FocusLock 重新開始")
+            raise RuleError(t("這次觀看已經失效，請從 FocusLock 重新開始"))
         return self.earn
 
     def earn_choose(self, nonce: str, video: str, title: str = "", length: float = 0, channel: str = "") -> None:
@@ -985,7 +1029,7 @@ class Controller:
         e = self._earn_session(nonce)
         video = str(video).strip()
         if not (len(video) == 11 and all(ch.isalnum() or ch in "-_" for ch in video)):
-            raise RuleError("影片代碼不正確")
+            raise RuleError(t("影片代碼不正確"))
         e.update(video=video, title=str(title)[:200], channel=str(channel)[:100], length=float(length or 0),
                  phase="watch", expires=self._mono() + EARN_WATCH_SECONDS, watched=0.0, last=None)
 
@@ -999,7 +1043,7 @@ class Controller:
         """播放頁的回報。回傳目前進度；看完時自動加時並結束這次觀看。"""
         e = self._earn_session(nonce)
         if e["phase"] != "watch":
-            raise RuleError("還沒選影片")
+            raise RuleError(t("還沒選影片"))
         now = self._mono()
         dt = 0.0 if e["last"] is None else min(max(now - e["last"], 0.0), EARN_MAX_STEP)
         e["last"] = now
@@ -1039,11 +1083,11 @@ class Controller:
         from focuslock.earn import cloze_sentences
         e = self._earn_session(nonce)
         if e.get("method") != "bbc":
-            raise RuleError("這次不是 BBC 聽力")
+            raise RuleError(t("這次不是 BBC 聽力"))
         rng = rng or random.Random()
         terms = [t for t, _ in ep["vocab"]]
         if len(terms) < 4:
-            raise RuleError("這一集的重點單字太少，請換一集")
+            raise RuleError(t("這一集的重點單字太少，請換一集"))
 
         def options(correct):
             opts = [correct] + rng.sample([t for t in terms if t != correct], 3)
@@ -1053,11 +1097,11 @@ class Controller:
         qs = []
         for term, definition in ep["vocab"]:
             o = options(term)
-            qs.append({"prompt": f"哪個說法的意思是：{definition}", "options": o, "answer": o.index(term),
+            qs.append({"prompt": t("哪個說法的意思是：{definition}", definition=definition), "options": o, "answer": o.index(term),
                        "word": term, "definition": definition})
         for c in cloze_sentences(ep.get("transcript", ""), ep["vocab"], rng=rng):
             o = options(c["answer"])
-            qs.append({"prompt": f"節目裡的句子，空格應該填？\n「{c['sentence']}」", "options": o,
+            qs.append({"prompt": t("節目裡的句子，空格應該填？\n「{sentence}」", sentence=c["sentence"]), "options": o,
                        "answer": o.index(c["answer"]), "word": c["answer"],
                        "definition": dict(ep["vocab"]).get(c["answer"], "")})
         rng.shuffle(qs)
@@ -1076,12 +1120,12 @@ class Controller:
         """lesson 來自 earn.pick_elllo_lesson：用 ELLLO 官方測驗（含標準答案）。有 Vimeo 影片就看影片，否則聽音檔。"""
         e = self._earn_session(nonce)
         if e.get("method") != "elllo":
-            raise RuleError("這次不是 ELLLO")
+            raise RuleError(t("這次不是 ELLLO"))
         quiz = lesson.get("quiz") or []
         if len(quiz) < 3:
-            raise RuleError("這一課的測驗題目太少，請換一課")
+            raise RuleError(t("這一課的測驗題目太少，請換一課"))
         qs = [{"prompt": q["prompt"], "options": list(q["options"]), "answer": q["answer"],
-               "word": q["options"][q["answer"]], "definition": f"（{q['prompt']}）"} for q in quiz]
+               "word": q["options"][q["answer"]], "definition": t("（{prompt}）", prompt=q["prompt"])} for q in quiz]
         e["lesson"] = {"source": "ELLLO", "media": "vimeo" if lesson.get("vimeo") else "audio",
                        "mp3": lesson.get("mp3", ""), "vimeo": lesson.get("vimeo", ""), "url": lesson["url"],
                        "question": "", "options": [], "transcript": lesson.get("transcript_lines", []),
@@ -1093,13 +1137,13 @@ class Controller:
     def bbc_questions(self, nonce: str) -> list[dict]:     # BBC / ELLLO 共用
         e = self._earn_session(nonce)
         if e.get("method") not in LESSON_METHODS or e.get("phase") != "quiz":
-            raise RuleError("要先把這一集聽完，才能開始測驗")
+            raise RuleError(t("要先把這一集聽完，才能開始測驗"))
         return [{"prompt": q["prompt"], "options": q["options"]} for q in e["questions"]]
 
     def bbc_submit(self, nonce: str, picks) -> dict:
         e = self._earn_session(nonce)
         if e.get("method") not in LESSON_METHODS or e.get("phase") != "quiz":
-            raise RuleError("要先把這一集聽完，才能開始測驗")
+            raise RuleError(t("要先把這一集聽完，才能開始測驗"))
         return self._grade(e, picks, pass_ratio=0.8)
 
     def _grade(self, e: dict, picks, pass_ratio: float | None = None) -> dict:
@@ -1139,16 +1183,16 @@ class Controller:
         from focuslock.quiz_words import WORDS
         e = self._earn_session(nonce)
         if e.get("method") != "quiz":
-            raise RuleError("這次不是英文測驗")
+            raise RuleError(t("這次不是英文測驗"))
         rng = rng or random.Random()
         picked = rng.sample(WORDS, QUIZ_QUESTIONS)
         qs, answers = [], []
         for i, (word, definition) in enumerate(picked):
             others = rng.sample([w for w in WORDS if w[0] != word], 3)
             if i % 2 == 0:
-                prompt, correct, opts = f"「{word}」的意思是？", definition, [definition] + [o[1] for o in others]
+                prompt, correct, opts = t("「{word}」的意思是？", word=word), definition, [definition] + [o[1] for o in others]
             else:
-                prompt, correct, opts = f"哪個單字的意思是：{definition}", word, [word] + [o[0] for o in others]
+                prompt, correct, opts = t("哪個單字的意思是：{definition}", definition=definition), word, [word] + [o[0] for o in others]
             rng.shuffle(opts)
             qs.append({"prompt": prompt, "options": opts, "word": word, "definition": definition})
             answers.append(opts.index(correct))
@@ -1159,7 +1203,7 @@ class Controller:
     def quiz_submit(self, nonce: str, picks) -> dict:
         e = self._earn_session(nonce)
         if e.get("phase") != "quiz":
-            raise RuleError("測驗還沒開始")
+            raise RuleError(t("測驗還沒開始"))
         picks = list(picks)[:QUIZ_QUESTIONS] + [-1] * max(0, QUIZ_QUESTIONS - len(picks))
         elapsed = self._mono() - e["quiz_started"]
         review = []
@@ -1205,7 +1249,7 @@ class Controller:
         new = clean_list(items, normalize_exception)
         added = [e for e in new if e not in self.s.exceptions]
         if added and self.enforcing:
-            raise RuleError("封鎖中不能新增例外（只能刪除）：" + "、".join(added))
+            raise RuleError(t("封鎖中不能新增例外（只能刪除）：{items}", items=join_items(added)))
         self.s.exceptions = new
 
     # ---- 操作：額度重置券 ----
@@ -1213,11 +1257,11 @@ class Controller:
         """把一個已經用完的額度從頭再給一次（今天剩餘 = 整份額度＋今天換到的加時）。每週 3 張，用完只能學習換時間。"""
         a = next((x for x in self.s.allowances if (x["kind"], x["target"]) == (kind, target)), None)
         if not a:
-            raise RuleError("今天的方案裡沒有這個額度")
+            raise RuleError(t("今天的方案裡沒有這個額度"))
         if self.allowance_used(a) < self.allowance_limit(a):
-            raise RuleError("這個額度還沒用完，用完之後才能用額度重置券")
+            raise RuleError(t("這個額度還沒用完，用完之後才能用額度重置券"))
         if self.allowance_tokens_left() <= 0:
-            raise RuleError("本週的額度重置券用完了（下週一補充）。要再加時間，請用「換時間」學習")
+            raise RuleError(t("本週的額度重置券用完了（下週一補充）。要再加時間，請用「換時間」學習"))
         now = self.now()
         self.s.allowance_tokens_used = [t for t in self.s.allowance_tokens_used if t >= now - 60 * 86400] + [now]
         day = self.today()
@@ -1227,14 +1271,19 @@ class Controller:
         return a
 
     # ---- 操作：重置券 ----
+    def set_lang(self, lang: str) -> None:
+        from focuslock import i18n
+        i18n.set_lang(lang)
+        self.s.lang = i18n.LANG
+
     def use_token(self) -> None:
         """重置券：結束倒數、番茄鐘、目前這段定時。每日額度用完不能用這個解（要用額度重置券或學習換時間）。"""
         if not self.locked:
             if self.exhausted_allowances():
-                raise RuleError("現在只有每日額度用完。重置券不能用在額度上，請到「每日額度」用額度重置券或換時間")
-            raise RuleError("目前沒有在封鎖，不需要使用重置券")
+                raise RuleError(t("現在只有每日額度用完。重置券不能用在額度上，請到「每日額度」用額度重置券或換時間"))
+            raise RuleError(t("目前沒有在封鎖，不需要使用重置券"))
         if self.tokens_left() <= 0:
-            raise RuleError("本週的重置券已經用完了，下週一才會補充")
+            raise RuleError(t("本週的重置券已經用完了，下週一才會補充"))
         now = self.now()
         self.s.tokens_used.append(now)
         cutoff = now - 60 * 86400
