@@ -115,9 +115,16 @@ def handle(msg: dict) -> dict:
                 r = ctl.set_allowances(msg.get("items", []))
                 log.info("每日額度更新：%d 個%s", len(ctl.s.allowances), "（有放寬，明天生效）" if r["pending"] else "")
             elif cmd == "save_profile":
-                pid = ctl.save_profile(msg.get("id"), msg.get("name", ""), msg.get("items", []))
+                pid = ctl.save_profile(msg.get("id"), msg.get("name", ""), msg.get("items", []),
+                                       msg["shared"] if "shared" in msg else ..., msg["mode"] if "mode" in msg else ...)
                 p = ctl.get_profile(pid)
-                log.info("額度方案「%s」更新：%d 個項目", p["name"], len(p["items"]))
+                log.info("額度方案「%s」更新：各自額度 %d 個項目；共用總額度 %d 分鐘 %d 個項目；使用 %s；今天：%s",
+                         p["name"], len(p["items"]), p["shared"]["minutes"], len(p["shared"]["items"]),
+                         p["mode"], ctl.s.allowance_mode)
+            elif cmd == "set_shared":
+                p = ctl.set_profile_shared(msg.get("id"), msg.get("minutes"), msg.get("items"), msg.get("mode"))
+                log.info("共用總額度（方案「%s」）：%d 分鐘 %d 個項目；使用 %s；今天：%s", p["name"],
+                         p["shared"]["minutes"], len(p["shared"]["items"]), p["mode"], ctl.s.allowance_mode)
             elif cmd == "delete_profile":
                 ctl.delete_profile(msg.get("id"))
                 log.info("刪除額度方案")
@@ -130,7 +137,8 @@ def handle(msg: dict) -> dict:
                 log.info("臨時切換：%s", f"{ctl.get_profile(ov['profile'])['name']} 到 {ov['until']}" if ov else "取消")
             elif cmd == "earn_open":
                 nonce = ctl.earn_open(msg.get("kind", "site"), msg.get("target", ""), msg.get("method", "video"))
-                log.info("換時間（%s）：開始（%s）", {"quiz": "英文測驗", "bbc": "BBC", "elllo": "ELLLO"}.get(msg.get("method"), "看影片"), msg.get("target"))
+                log.info("換時間（%s）：開始（%s）", {"quiz": "英文測驗", "bbc": "BBC", "elllo": "ELLLO"}.get(msg.get("method"), "看影片"),
+                         "共用總額度" if msg.get("kind") == "total" else msg.get("target"))
                 extra = {"nonce": nonce, "url": f"http://127.0.0.1:{EARN_PORT}/earn?n={nonce}"}
             elif cmd == "quiz_start":
                 extra = {"questions": ctl.quiz_start(msg.get("nonce", ""))}
@@ -159,7 +167,8 @@ def handle(msg: dict) -> dict:
                 log.info("定時封鎖更新：%d 個", len(ctl.s.schedules))
             elif cmd == "use_allowance_token":
                 a = ctl.use_allowance_token(msg.get("kind", "site"), msg.get("target", ""))
-                log.info("使用額度重置券：%s，本週剩 %d 張", a["target"], ctl.allowance_tokens_left())
+                log.info("使用額度重置券：%s，本週剩 %d 張", "共用總額度" if a["kind"] == "total" else a["target"],
+                         ctl.allowance_tokens_left())
             elif cmd == "set_lang":
                 ctl.set_lang(msg.get("lang", "zh"))
                 log.info("介面語言：%s", ctl.s.lang)

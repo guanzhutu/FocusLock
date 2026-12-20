@@ -101,4 +101,22 @@ EN = {
         "use an Allowance ticket or Earn time under Daily allowance",
     "目前沒有在封鎖，不需要使用重置券": "Nothing is blocked right now, so no Reset ticket is needed",
     "本週的重置券已經用完了，下週一才會補充": "No Reset tickets left this week. They refill on Monday",
+
+    # 共用總額度
+    "共用總額度": "Shared limit",
+    "各自額度＋共用總額度": "per item + shared limit",
+    "額度模式：各自額度": "Mode: per item",
+    "額度模式：共用總額度 每天 {hm}": "Mode: shared limit {hm} a day",
+    "共用總額度需介於 1 到 1440 分鐘": "The shared limit must be between 1 and 1440 min",
+    "額度模式不正確": "Invalid allowance mode",
+    "共用總額度用完": "Shared limit used up",
+    "今天的方案沒有用共用總額度": "Today's plan doesn't use a shared limit",
+    "今天是「共用總額度」模式，各項目的分鐘數不算；請把換到的時間加到共用總額度":
+        "Today uses the shared limit: item minutes don't count. Add earned time to the shared limit instead",
+    "共用總額度還沒用完，用完之後才能用額度重置券":
+        "The shared limit isn't used up yet. Allowance tickets work only after it's used up",
+    "今天是「共用總額度」模式，各項目不會因為自己的分鐘數封鎖；要解除請對共用總額度使用額度券":
+        "Today uses the shared limit: items aren't blocked by their own minutes. Use the ticket on the shared limit instead",
+    "「{target}」自己的額度還沒用完，是共用總額度用完了；請對共用總額度使用額度券":
+        "\"{target}\" still has its own minutes; the shared limit is what ran out. Use the ticket on the shared limit",
 }

@@ -55,4 +55,6 @@ EN = {
         "{correct} / {total} correct; {need} needed. You can retry in 10 min.",
     "答錯的單字：": "Words you missed:",
     "• {word}：{definition}": "• {word}: {definition}",
+
+    "共用總額度": "Shared limit",
 }

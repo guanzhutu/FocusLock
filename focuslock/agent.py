@@ -326,6 +326,7 @@ class Agent:
         self.app_names: dict[str, str] = {}
         # 浮動小計時器：引擎上次給的額度狀態 + 已經回報、但引擎狀態還沒反映的使用量
         self.allowances: list[dict] = []
+        self.total: dict | None = None     # 共用總額度（引擎狀態的 allowance_total）
         self.unconfirmed_sites: dict[str, float] = {}
         self.unconfirmed_apps: dict[str, float] = {}
         self.overlay = None
@@ -391,7 +392,7 @@ class Agent:
             es[k] = es.get(k, 0.0) + v
         for k, v in self.delta_apps.items():
             ea[k] = ea.get(k, 0.0) + v
-        res = timer_text(exe, site, self.allowances, es, ea, self.exceptions)
+        res = timer_text(exe, site, self.allowances, es, ea, self.exceptions, self.total)
         if res:
             ov.show(res[0], res[1], fg)
         else:
@@ -425,6 +426,7 @@ class Agent:
         if self.tray:
             self.tray.update(st)
         self.allowances = list(st.get("allowances", []))     # 這份狀態已經包含之前回報的使用量
+        self.total = st.get("allowance_total")
         self.unconfirmed_sites, self.unconfirmed_apps = {}, {}
         was_locked, old_sites, old_kws = self.locked, self.sites, self.keywords
         self.sites = list(st.get("active_sites", st.get("sites", [])))
@@ -434,7 +436,8 @@ class Agent:
         for title, body in self.allow_notifier.check(st.get("allowances", []), self.delta_sites,
                                                      self.delta_apps, self.exceptions,
                                                      day=st.get("allowance_day"), reset=st.get("allowance_reset", ""),
-                                                     quiet_below=self.quiet_below()):
+                                                     quiet_below=self.quiet_below(),
+                                                     total=st.get("allowance_total")):
             log.info("通知：%s", body)
             threading.Thread(target=notify, args=(title, body), daemon=True).start()
         self.locked = bool(st.get("enforcing", st.get("locked"))) and bool(self.sites or self.keywords)

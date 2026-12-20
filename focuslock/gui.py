@@ -17,7 +17,7 @@ i18n.load_user_lang()                              # 介面語言（預設中文
 
 from focuslock.blockers import list_processes   # noqa: E402
 from focuslock.common import send_request        # noqa: E402
-from focuslock.gui_allowance import AllowanceTab  # noqa: E402
+from focuslock.gui_allowance import AllowanceTab, today_allowance_text  # noqa: E402
 from focuslock.gui_picker import Picker           # noqa: E402
 from focuslock.gui_schedule import ScheduleTab    # noqa: E402
 from focuslock.gui_usage import UsageTab          # noqa: E402
@@ -441,8 +441,7 @@ class App(tk.Tk):
                                            aw=st.get('allowance_tokens_per_week', 3)))
         else:
             self.head_chip.config(text=t("自由時間"), bg="#2f7d4f")
-            act = next((p["name"] for p in st.get("allowance_profiles", []) if p["id"] == st.get("active_profile")), "")
-            self.head_status.config(text=(t("今天額度方案：{act}　·　", act=act) if act else "")
+            self.head_status.config(text=today_allowance_text(st)
                                     + t("重置券 {tl}/{tw}　·　額度券 {al}/{aw}", tl=st['tokens_left'],
                                         tw=st['tokens_per_week'], al=st.get('allowance_tokens_left', 0),
                                         aw=st.get('allowance_tokens_per_week', 3)))

@@ -31,7 +31,7 @@ EN = {
     "（{items} 已有每日額度：額度照樣計算，這份清單封鎖的時段一律封鎖、不看剩多少額度。）":
         "({items} already have a daily allowance: it still counts, but during this list's blocks they are "
         "blocked regardless of the allowance left.)",
-    "每日額度（加到方案「{plan}」，{when}）：": "Daily allowance (added to plan \"{plan}\", {when}): ",
+    "每日額度（加到「{plan}」，{when}）：": "Daily allowance (added to {plan}, {when}): ",
     "{target} {m} 分": "{target} {m} min",
     "確認套用": "Confirm",
     "確定嗎？": "Are you sure?",

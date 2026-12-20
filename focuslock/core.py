@@ -5,6 +5,8 @@
 * 一份清單在下列任一情況下算「鎖定中」：倒數 timers、番茄鐘專注時段 pomodoro、定時 schedules。
 * 每日額度 allowances：某個網站 / 程式每天最多用幾分鐘，用完就封鎖到午夜。
   使用量由桌面小幫手回報「增量」，引擎用自己的有效時間累加，所以調時鐘不會重置額度。
+* 額度模式（每個方案各自選）：各自額度（每個項目自己的分鐘數）或共用總額度（另一份網站 / 程式清單共用一份時間）。
+  兩套設定分開存，切換模式下次重置才生效。
 
 防作弊重點：
 * 計時用「有效時間」= 系統時間 - clock_offset。引擎執行中若偵測到系統時間被
@@ -342,6 +344,80 @@ def describe_allowance(a: dict) -> str:
     return t("{target} 每天 {minutes} 分鐘", target=a["target"], minutes=a["minutes"])
 
 
+# ---------------------------------------------------------------- 額度模式 / 共用總額度
+# 每個方案同時存兩套設定，各自獨立（網站 / 程式可以不同），"mode" 決定哪一套在用：
+#   "items"  各自額度：方案的 "items"，每個項目自己的分鐘數（原本的行為）
+#   "shared" 共用總額度：方案的 "shared" = {"items": [{"kind","target"}], "minutes"}，
+#            清單裡的網站 / 程式共用一份每天的時間，用完全部封鎖；各自額度的清單不算。
+# 舊資料的 "total"（both / total_only）轉換成 mode shared、成員 = 原本的項目。
+ALLOWANCE_MODES = ("items", "shared")
+DEFAULT_SHARED_MINUTES = 240
+TOTAL_KEY = "total|"                       # 額度券 / 換時間紀錄裡代表總額度的 key（項目是 "kind|target"）
+_TOTAL_ITEM = {"kind": "total", "target": ""}
+
+
+def normalize_member(d: dict) -> dict:
+    """共用總額度的成員：{"kind","target"}（沒有自己的分鐘數）。"""
+    a = normalize_allowance({"kind": d.get("kind", "site"), "target": d.get("target", ""), "minutes": 1})
+    return {"kind": a["kind"], "target": a["target"]}
+
+
+def normalize_shared(d) -> dict:
+    """{"items": [{"kind","target"}], "minutes"}；沒有 → 空清單、預設 4 小時。"""
+    d = d or {}
+    try:
+        minutes = int(d.get("minutes", DEFAULT_SHARED_MINUTES))
+    except (TypeError, ValueError):
+        raise RuleError(t("分鐘數請輸入整數")) from None
+    if not 1 <= minutes <= 24 * 60:
+        raise RuleError(t("共用總額度需介於 1 到 1440 分鐘"))
+    items: list[dict] = []
+    for x in d.get("items", []):
+        m = normalize_member(x)
+        if m not in items:
+            items.append(m)
+    return {"items": items, "minutes": minutes}
+
+
+def normalize_mode(mode) -> str:
+    mode = mode or "items"
+    if mode not in ALLOWANCE_MODES:
+        raise RuleError(t("額度模式不正確"))
+    return mode
+
+
+def migrate_profile(p: dict) -> dict:
+    """舊版方案：total（both / total_only）→ mode shared，成員 = 原本的項目。補上 mode / shared。"""
+    tot = p.pop("total", None)
+    try:
+        minutes = int((tot or {}).get("minutes", 0))
+    except (TypeError, ValueError):
+        minutes = 0
+    if minutes > 0 and "shared" not in p:
+        p["shared"] = {"items": [{"kind": a["kind"], "target": a["target"]} for a in p.get("items", [])],
+                       "minutes": min(minutes, 24 * 60)}
+        p.setdefault("mode", "shared")
+    p.setdefault("mode", "items")
+    if p["mode"] not in ALLOWANCE_MODES:
+        p["mode"] = "items"
+    p["shared"] = normalize_shared(p.get("shared"))
+    return p
+
+
+def hm(minutes: int) -> str:
+    """分鐘 → 4:00。"""
+    return f"{int(minutes) // 60}:{int(minutes) % 60:02d}"
+
+
+def stricter_shared(cur: dict | None, tgt: dict) -> dict:
+    """今天的共用總額度和方案的取比較嚴的：分鐘取少的；新增的成員立即算；拿掉的成員今天先保留（放寬下次重置才生效）。"""
+    if not cur:
+        return {"items": [dict(x) for x in tgt["items"]], "minutes": tgt["minutes"]}
+    items = [dict(x) for x in cur["items"]]
+    items += [dict(x) for x in tgt["items"] if x not in items]
+    return {"items": items, "minutes": min(cur["minutes"], tgt["minutes"])}
+
+
 # ---------------------------------------------------------------- 狀態
 @dataclass
 class State:
@@ -352,7 +428,10 @@ class State:
     schedule_skip_until: float = 0.0                      # 重置券跳過的定時：結束 <= 這個值的時段不鎖
     allowances: list[dict] = field(default_factory=list)  # 「今天」實際生效的額度 [{"kind","target","minutes"}]
     allowances_next: dict | None = None                   # 舊版欄位（只用來轉換）
-    allowance_profiles: list[dict] = field(default_factory=list)  # 額度方案 [{"id","name","items"}]
+    allowance_mode: str = "items"                         # 「今天」實際生效的額度模式（items / shared）
+    allowance_shared: dict | None = None                  # 「今天」的共用總額度 {"items": [{"kind","target"}], "minutes"}
+    allowance_total: dict | None = None                   # 舊版欄位（今天的總額度 {"minutes","mode"}；只用來轉換）
+    allowance_profiles: list[dict] = field(default_factory=list)  # 額度方案 [{"id","name","items","mode","shared"}]
     profile_days: list[str] = field(default_factory=list)  # 週一～週日各用哪個方案（7 個 id）
     profile_override: dict | None = None                  # 臨時切換 {"profile": id, "until": "YYYY-MM-DD"（含）}
     allowance_skip_day: str = ""                          # 重置券：這一天額度用完也不擋
@@ -394,6 +473,17 @@ class State:
             base = self.allowances_next["items"] if self.allowances_next else self.allowances
             self.allowance_profiles = [{"id": DEFAULT_LIST, "name": "預設", "items": [dict(a) for a in base]}]
         self.allowances_next = None
+        for p in self.allowance_profiles:
+            migrate_profile(p)
+        # 舊版「今天」的總額度（both / total_only）→ 今天用共用總額度，成員 = 今天的額度項目
+        old = self.allowance_total
+        if old and int(old.get("minutes", 0) or 0) > 0 and self.allowance_shared is None:
+            self.allowance_mode = "shared"
+            self.allowance_shared = {"items": [{"kind": a["kind"], "target": a["target"]} for a in self.allowances],
+                                     "minutes": min(int(old["minutes"]), 24 * 60)}
+        self.allowance_total = None
+        if self.allowance_mode not in ALLOWANCE_MODES or (self.allowance_mode == "shared" and not self.allowance_shared):
+            self.allowance_mode = "items"
         ids = [p["id"] for p in self.allowance_profiles]
         if len(self.profile_days) != 7 or any(x not in ids for x in self.profile_days):
             self.profile_days = [ids[0]] * 7
@@ -465,7 +555,11 @@ class Controller:
                 self.s.usage = {"date": aday, "sites": {}, "apps": {}}
                 self.s.allowance_skip_day = ""
             # 新的一天：照今天該用的方案重新設定額度（放寬的變更在這時候生效）
-            self.s.allowances = [dict(a) for a in self.profile_items(self.profile_for_day(aday))]
+            pid = self.profile_for_day(aday)
+            self.s.allowances = [dict(a) for a in self.profile_items(pid)]
+            sh = self.profile_shared(pid)
+            self.s.allowance_shared = {"items": [dict(x) for x in sh["items"]], "minutes": sh["minutes"]}
+            self.s.allowance_mode = self.profile_mode(pid)
             if self.s.profile_override and aday > self.s.profile_override["until"]:
                 self.s.profile_override = None
         self.s.allowance_reset_day = aday
@@ -562,9 +656,49 @@ class Controller:
         marks = self._resets_today(a)
         return max(0.0, raw - max(marks)) if marks else raw
 
+    # ---- 共用總額度 ----
+    def total_today(self) -> dict | None:
+        """今天在用的共用總額度 {"items","minutes"}；今天是各自額度模式 → None。"""
+        sh = self.s.allowance_shared
+        return sh if self.s.allowance_mode == "shared" and sh else None
+
+    def items_enforced(self) -> bool:
+        """今天是不是各自額度模式（各項目自己的分鐘數在算）。"""
+        return self.total_today() is None
+
+    def shared_members(self) -> list[dict]:
+        """今天共用總額度的成員（各自額度模式 → 空）。"""
+        tot = self.total_today()
+        return list(tot["items"]) if tot else []
+
+    def total_raw_used(self) -> float:
+        """今天共用總額度成員真正用掉的秒數加總（例外照樣不算）。"""
+        return sum(self.allowance_raw_used(a) for a in self.shared_members())
+
+    def total_used(self) -> float:
+        raw = self.total_raw_used()
+        marks = self._resets_today(_TOTAL_ITEM)
+        return max(0.0, raw - max(marks)) if marks else raw
+
+    def total_limit(self) -> float:
+        tot = self.total_today()
+        return (tot["minutes"] + self.earn_bonus(_TOTAL_ITEM)) * 60 if tot else 0.0
+
+    def total_exhausted(self) -> bool:
+        if not self.total_today() or self.s.allowance_skip_day == self.today():
+            return False
+        return self.total_used() >= self.total_limit()
+
+    def _own_out(self, a: dict) -> bool:
+        """這個項目因為自己的分鐘數用完而封鎖（各自額度模式）。"""
+        return (self.items_enforced() and self.s.allowance_skip_day != self.today()
+                and self.allowance_used(a) >= self.allowance_limit(a))
+
     def exhausted_allowances(self) -> list[dict]:
         if self.s.allowance_skip_day == self.today():
             return []
+        if not self.items_enforced():
+            return self.shared_members() if self.total_exhausted() else []   # 總額度用完 → 所有成員封鎖
         return [a for a in self.s.allowances if self.allowance_used(a) >= self.allowance_limit(a)]
 
     @staticmethod
@@ -650,8 +784,11 @@ class Controller:
             out.append(t(tpl, round=ph[1], rounds=self.s.pomodoro["rounds"], names=names))
         for sc, _ in self._active_windows(now):
             out.append(t("定時 {schedule}：{name}", schedule=describe_schedule(sc), name=self.list_name(sc["list"])))
-        for a in self.exhausted_allowances():
-            out.append(t("額度用完：{target}", target=a["target"]))
+        if self.total_exhausted():
+            out.append(t("共用總額度用完"))
+        else:
+            for a in self.exhausted_allowances():
+                out.append(t("額度用完：{target}", target=a["target"]))
         return out
 
     def status(self) -> dict:
@@ -665,6 +802,16 @@ class Controller:
         ph = self._pomodoro_phase(now)
         locked_ids = self.locked_lists()
         act = self.active()
+        out = self.exhausted_allowances()
+        tot = self.total_today()
+        if tot:   # 共用總額度模式：列出成員（沒有自己的分鐘數 → enforced False；小幫手 / 通知 / 匣圖示都看這份）
+            allow = [dict(a, minutes=0, used=self.allowance_raw_used(a), bonus=0, limit=0, resets=0,
+                          exhausted=a in out, own_out=False, enforced=False) for a in tot["items"]]
+        else:
+            allow = [dict(a, used=self.allowance_used(a), bonus=self.earn_bonus(a),
+                          limit=self.allowance_limit(a), resets=len(self._resets_today(a)),
+                          exhausted=a in out, own_out=self._own_out(a), enforced=True)
+                     for a in self.s.allowances]
         return {
             "locked": self.locked,
             "enforcing": self.enforcing,
@@ -683,9 +830,15 @@ class Controller:
             "schedules": [dict(sc) for sc in self.s.schedules],
             "active_schedules": [describe_schedule(sc) for sc, _ in self._active_windows(now)],
             "next_schedule_wall": to_wall(self.next_schedule_start()),
-            "allowances": [dict(a, used=self.allowance_used(a), bonus=self.earn_bonus(a),
-                                limit=self.allowance_limit(a), resets=len(self._resets_today(a)),
-                                exhausted=a in self.exhausted_allowances()) for a in self.s.allowances],
+            # 今天在用的額度：各自額度 → 每個項目（exhausted 現在被封鎖、own_out 可以用額度券）；
+            # 共用總額度 → 成員（enforced False）
+            "allowances": allow,
+            "allowance_mode": self.s.allowance_mode if tot else "items",
+            "allowance_items": [dict(a) for a in self.s.allowances],   # 今天的各自額度設定（不管模式）
+            "allowance_total": None if not tot else {
+                "minutes": tot["minutes"], "items": [dict(x) for x in tot["items"]], "used": self.total_used(),
+                "bonus": self.earn_bonus(_TOTAL_ITEM), "limit": self.total_limit(),
+                "resets": len(self._resets_today(_TOTAL_ITEM)), "exhausted": self.total_exhausted()},
             "earn": self.earn_status(),
             "allowances_next": self.pending_allowances(),
             "allowance_profiles": [dict(p) for p in self.s.allowance_profiles],
@@ -857,6 +1010,19 @@ class Controller:
         except RuleError:
             return []
 
+    def profile_shared(self, pid: str) -> dict:
+        try:
+            return normalize_shared(self.get_profile(pid).get("shared"))
+        except RuleError:
+            return normalize_shared(None)
+
+    def profile_mode(self, pid: str) -> str:
+        try:
+            m = self.get_profile(pid).get("mode")
+        except RuleError:
+            return "items"
+        return m if m in ALLOWANCE_MODES else "items"
+
     def profile_for_day(self, day: str) -> str:
         ov = self.s.profile_override
         ids = [p["id"] for p in self.s.allowance_profiles]
@@ -879,21 +1045,34 @@ class Controller:
     def _tighten_today(self) -> None:
         """今天的額度 = 目前的額度和「今天方案」取比較嚴的：共同項目取較少分鐘、新增的項目立即生效、
         方案裡拿掉的項目今天先保留（放寬隔天才生效）。"""
-        target = self.profile_items(self.profile_for_day(self.today()))
+        pid = self.profile_for_day(self.today())
+        target = self.profile_items(pid)
         cur = {(a["kind"], a["target"]): a for a in self.s.allowances}
         tgt = {(a["kind"], a["target"]): a for a in target}
         eff = [dict(a, minutes=min(a["minutes"], tgt[k]["minutes"])) if k in tgt else dict(a) for k, a in cur.items()]
         eff += [dict(a) for k, a in tgt.items() if k not in cur]
         self.s.allowances = eff
+        # 共用總額度：減少分鐘、新增成員立即生效；增加分鐘、拿掉成員等下次重置
+        self.s.allowance_shared = stricter_shared(self.s.allowance_shared, self.profile_shared(pid))
+        # 額度模式不在白天切換：今天照舊，下次重置才換（pending_allowances 會顯示）
 
     def pending_allowances(self) -> dict | None:
-        """明天（下次重置後）的額度如果和今天不同，回傳 {"from", "items", "profile"}。"""
+        """明天（下次重置後）在用的額度如果和今天不同，回傳 {"from", "profile", "mode", "items", "shared"}。
+        只比較「在用的那一套」（各自額度模式不管共用總額度的設定，反之亦然）。"""
         tomorrow = self._tomorrow()
         pid = self.profile_for_day(tomorrow)
         items = self.profile_items(pid)
-        if sorted(map(str, items)) == sorted(map(str, self.s.allowances)):
-            return None
-        return {"from": tomorrow, "items": [dict(a) for a in items], "profile": pid}
+        mode = self.profile_mode(pid)
+        sh = self.profile_shared(pid)
+        if mode == self.s.allowance_mode:
+            if mode == "items" and sorted(map(str, items)) == sorted(map(str, self.s.allowances)):
+                return None
+            cur = self.s.allowance_shared or {}
+            if mode == "shared" and sh["minutes"] == cur.get("minutes") \
+                    and sorted(map(str, sh["items"])) == sorted(map(str, cur.get("items", []))):
+                return None
+        return {"from": tomorrow, "profile": pid, "mode": mode, "items": [dict(a) for a in items],
+                "shared": {"items": [dict(x) for x in sh["items"]], "minutes": sh["minutes"]}}
 
     def set_allowances(self, items) -> dict:
         """修改「今天使用中的方案」的內容（舊版介面 / 測試用）。收緊立即生效；放寬隔天才生效。"""
@@ -902,17 +1081,35 @@ class Controller:
         self._tighten_today()
         return {"now": self.s.allowances, "pending": self.pending_allowances()}
 
-    def save_profile(self, pid: str | None, name: str, items) -> str:
+    def save_profile(self, pid: str | None, name: str, items, shared=..., mode=...) -> str:
+        """items：各自額度的清單；shared：{"items","minutes"}（共用總額度的成員和分鐘數）；mode：items / shared。
+        shared / mode 不給（...）= 維持原本的（新方案用預設：各自額度、共用總額度空清單 4 小時）。"""
         name = (name or "").strip()[:20] or "未命名方案"
         clean = self._clean_items(items)
+        sh = normalize_shared(shared) if shared is not ... else ...
+        md = normalize_mode(mode) if mode is not ... else ...
         if pid is None:
             pid = uuid.uuid4().hex[:8]
-            self.s.allowance_profiles.append({"id": pid, "name": name, "items": clean})
-        else:
-            p = self.get_profile(pid)
-            p.update(name=name, items=clean)
+            self.s.allowance_profiles.append(migrate_profile({"id": pid, "name": name, "items": clean}))
+        p = self.get_profile(pid)
+        p.update(name=name, items=clean)
+        if sh is not ...:
+            p["shared"] = sh
+        if md is not ...:
+            p["mode"] = md
         self._tighten_today()
         return pid
+
+    def set_profile_shared(self, pid: str, minutes=None, items=None, mode: str | None = None) -> dict:
+        """修改方案的共用總額度（分鐘數 / 成員）和 / 或額度模式。規則同 save_profile。回傳方案。"""
+        p = self.get_profile(pid)
+        cur = normalize_shared(p.get("shared"))
+        new = normalize_shared({"minutes": cur["minutes"] if minutes is None else minutes,
+                                "items": cur["items"] if items is None else items})
+        md = normalize_mode(mode) if mode is not None else p.get("mode", "items")
+        p["shared"], p["mode"] = new, md
+        self._tighten_today()
+        return p
 
     def delete_profile(self, pid: str) -> None:
         p = self.get_profile(pid)
@@ -1007,9 +1204,16 @@ class Controller:
             raise RuleError(t("上一次測驗沒通過，請 {n} 分鐘後再試", n=left))
         if self.earn_left() <= 0:
             raise RuleError(t("今天已經換過 {n} 次了，明天（下次重置後）再來", n=self.s.earn_per_day))
-        a = next((x for x in self.s.allowances if x["kind"] == kind and x["target"] == target), None)
-        if not a:
-            raise RuleError(t("今天的額度裡沒有這個項目"))
+        if kind == "total":
+            if not self.total_today():
+                raise RuleError(t("今天的方案沒有用共用總額度"))
+            target = t("共用總額度")                 # 只給畫面顯示；加時記在 TOTAL_KEY
+        else:
+            if not self.items_enforced():
+                raise RuleError(t("今天是「共用總額度」模式，各項目的分鐘數不算；請把換到的時間加到共用總額度"))
+            a = next((x for x in self.s.allowances if x["kind"] == kind and x["target"] == target), None)
+            if not a:
+                raise RuleError(t("今天的額度裡沒有這個項目"))
         if not self.s.earn_channels:
             raise RuleError(t("還沒有設定可以觀看的頻道"))
         self.earn = {"nonce": uuid.uuid4().hex, "kind": kind, "target": target, "method": method,
@@ -1171,7 +1375,7 @@ class Controller:
 
     def _earn_grant(self, e: dict) -> None:
         log = self._earn_log_today()
-        k = f"{e['kind']}|{e['target']}"
+        k = TOTAL_KEY if e["kind"] == "total" else f"{e['kind']}|{e['target']}"
         log["bonus"][k] = log["bonus"].get(k, 0) + e.get("bonus", self.s.earn_bonus_minutes)
         log["count"] += 1
         self.earn = None
@@ -1254,12 +1458,27 @@ class Controller:
 
     # ---- 操作：額度重置券 ----
     def use_allowance_token(self, kind: str, target: str) -> dict:
-        """把一個已經用完的額度從頭再給一次（今天剩餘 = 整份額度＋今天換到的加時）。每週 3 張，用完只能學習換時間。"""
+        """把一個已經用完的額度從頭再給一次（今天剩餘 = 整份額度＋今天換到的加時）。每週 3 張，用完只能學習換時間。
+        kind="total"：共用總額度重新給一整份（從現在的總使用量重新算）。"""
+        if kind == "total":
+            tot = self.total_today()
+            if not tot:
+                raise RuleError(t("今天的方案沒有用共用總額度"))
+            if self.total_used() < self.total_limit():
+                raise RuleError(t("共用總額度還沒用完，用完之後才能用額度重置券"))
+            self._spend_allowance_token(TOTAL_KEY, self.total_raw_used())
+            return {"kind": "total", "target": t("共用總額度"), "minutes": tot["minutes"]}
+        if not self.items_enforced():
+            raise RuleError(t("今天是「共用總額度」模式，各項目不會因為自己的分鐘數封鎖；要解除請對共用總額度使用額度券"))
         a = next((x for x in self.s.allowances if (x["kind"], x["target"]) == (kind, target)), None)
         if not a:
             raise RuleError(t("今天的方案裡沒有這個額度"))
         if self.allowance_used(a) < self.allowance_limit(a):
             raise RuleError(t("這個額度還沒用完，用完之後才能用額度重置券"))
+        self._spend_allowance_token(self._akey(a), self.allowance_raw_used(a))
+        return a
+
+    def _spend_allowance_token(self, key: str, raw_used: float) -> None:
         if self.allowance_tokens_left() <= 0:
             raise RuleError(t("本週的額度重置券用完了（下週一補充）。要再加時間，請用「換時間」學習"))
         now = self.now()
@@ -1267,8 +1486,7 @@ class Controller:
         day = self.today()
         if self.s.allowance_resets.get("date") != day:
             self.s.allowance_resets = {"date": day, "items": {}}
-        self.s.allowance_resets["items"].setdefault(self._akey(a), []).append(self.allowance_raw_used(a))
-        return a
+        self.s.allowance_resets["items"].setdefault(key, []).append(raw_used)
 
     # ---- 操作：重置券 ----
     def set_lang(self, lang: str) -> None:

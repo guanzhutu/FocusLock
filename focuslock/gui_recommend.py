@@ -128,7 +128,7 @@ class RecommendDialog(tk.Toplevel):
                                items=t("、").join(both)))
         if allows:
             tab = self.app.allowance_tab
-            lines.append(t("每日額度（加到方案「{plan}」，{when}）：", plan=tab.edit_name(), when=tab.when_text(tighter=True))
+            lines.append(t("每日額度（加到「{plan}」，{when}）：", plan=tab.edit_name(), when=tab.when_text(tighter=True))
                          + t("、").join(t("{target} {m} 分", target=a["target"], m=a["minutes"]) for a in allows))
         if not messagebox.askyesno(t("確認套用"), "\n\n".join(lines) + "\n\n" + t("確定嗎？"), parent=self):
             return

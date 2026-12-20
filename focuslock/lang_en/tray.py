@@ -16,4 +16,7 @@ EN = {
     "🎟 額度券（目前沒有用完的額度）": "🎟 Allowance ticket (no allowance used up)",
     "📊 使用時間": "📊 Screen time",
     "浮動計時器（剩 10 分鐘時出現在右下角）": "Floating timer (shows bottom-right at 10 min left)",
+
+    "共用總額度": "Shared limit",
+    "{name}　已用 {used}": "{name}　{used} used",
 }

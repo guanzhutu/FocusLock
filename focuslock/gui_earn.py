@@ -32,7 +32,10 @@ class EarnDialog(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self.close)
         st = app.status or {}
         self.earn = st.get("earn", {})
-        self.items = st.get("allowances", [])
+        # 共用總額度放第一個；共用總額度模式時各項目的分鐘數不算，只能加到共用總額度
+        tot = st.get("allowance_total")
+        self.items = (([dict(tot, kind="total", target=t("共用總額度"))] if tot else [])
+                      + [a for a in st.get("allowances", []) if a.get("enforced", True)])
 
         ttk.Label(self, text=t("換時間"), style="Title.TLabel").pack(anchor="w", padx=18, pady=(16, 0))
         ttk.Label(self, style="Muted.TLabel", wraplength=600, justify="left",
@@ -47,11 +50,11 @@ class EarnDialog(tk.Toplevel):
         labels = []
         for a in self.items:
             left = max(0, int((a.get("limit", a["minutes"] * 60) - a.get("used", 0)) // 60))
-            labels.append(t("{target}（已用完）", target=a['target']) if a.get('exhausted')
+            labels.append(t("{target}（已用完）", target=a['target']) if a.get('own_out', a.get('exhausted'))
                           else t("{target}（剩 {left} 分）", target=a['target'], left=left))
         self.cmb = ttk.Combobox(f, state="readonly", values=labels, width=32)
         if labels:
-            self.cmb.current(next((i for i, a in enumerate(self.items) if a.get("exhausted")), 0))
+            self.cmb.current(next((i for i, a in enumerate(self.items) if a.get("own_out", a.get("exhausted"))), 0))
         self.cmb.pack(side="left", padx=8)
 
         cards = ttk.Frame(self)

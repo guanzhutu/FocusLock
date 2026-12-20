@@ -100,51 +100,71 @@ class AllowanceNotifier:
         return True
 
     def check(self, allowances, pending_sites=None, pending_apps=None, exceptions=(),
-              day: str | None = None, reset: str = "", quiet_below: float = 0) -> list[tuple[str, str]]:
+              day: str | None = None, reset: str = "", quiet_below: float = 0,
+              total: dict | None = None) -> list[tuple[str, str]]:
         """allowances 是引擎狀態裡的額度（含 used / exhausted）；pending_* 是還沒回報給引擎的使用量。
         day：引擎的「額度日」（依重置時間）；reset：重置時間（給訊息用）。
-        quiet_below：剩這麼多秒以內的提醒不跳通知（浮動計時器已經在倒數）；照樣標記，之後也不補發。"""
+        quiet_below：剩這麼多秒以內的提醒不跳通知（浮動計時器已經在倒數）；照樣標記，之後也不補發。
+        total：引擎狀態裡的共用總額度（allowance_total）；門檻規則和個別額度一樣。"""
         from focuslock.catalog import app_label, site_label
         from focuslock.core import site_matches, url_is_excepted
         day = day or self._today()
         until = t("封鎖到 {reset} 重置", reset=reset) if reset and reset != "00:00" else t("封鎖到午夜")
         title = t("FocusLock 每日額度")
         out = []
-        for a in allowances:
-            used = float(a.get("used", 0))
+
+        def pending(a) -> float:
             if a["kind"] == "site":
-                used += sum(v for h, v in (pending_sites or {}).items()
-                            if site_matches(h, a["target"]) and not url_is_excepted(h, exceptions))
+                return sum(v for h, v in (pending_sites or {}).items()
+                           if site_matches(h, a["target"]) and not url_is_excepted(h, exceptions))
+            return (pending_apps or {}).get(a["target"], 0.0)
+
+        if total:
+            used = float(total.get("used", 0)) + sum(pending(a) for a in allowances)
+            out += self._one(day, "__total__", t("共用總額度"), total, used, title, until, quiet_below,
+                             out_text=lambda limit: t("共用總額度（{limit} 分鐘）用完了，所有額度項目{until}。",
+                                                      limit=limit, until=until))
+        for a in allowances:
+            if not a.get("enforced", True):           # 只看總額度：個別分鐘數不算，不提醒
+                continue
+            if a["kind"] == "site":
                 name = site_label(a["target"]) or a["target"]
             else:
-                used += (pending_apps or {}).get(a["target"], 0.0)
                 name = app_label(a["target"]) or a["target"]
-            bonus = int(a.get("bonus", 0))
-            limit_min = a["minutes"] + bonus           # 看影片換到的加時也算進上限
-            sfx = (f"+{bonus}" if bonus else "") + (f"r{a['resets']}" if a.get("resets") else "")   # 加時 / 額度重置券後門檻重新計算
-            left = limit_min * 60 - used
-            if a.get("exhausted"):
-                if self._mark(day, a["target"], "out" + sfx):
-                    out.append((title, t("{name} 今天的 {limit} 分鐘用完了，{until}。",
-                                             name=name, limit=limit_min, until=until)))
+            own_out = a.get("own_out", a.get("exhausted"))
+            if a.get("exhausted") and not own_out:    # 被總額度封鎖（總額度那邊已經通知）
                 continue
-            if left <= 0:
-                continue
-            crossed = [(k + sfx, sec) for k, sec in thresholds_for(limit_min) if left <= sec]
-            if crossed:
-                key, _ = min(crossed, key=lambda x: x[1])   # 一次跨過好幾個門檻時，只通知最接近的那個
-                fresh = {k: self._mark(day, a["target"], k) for k, _ in crossed}   # 比較大的門檻一起標記，避免之後補發
-                if fresh[key] and dict(crossed)[key] > quiet_below:
-                    left_min = max(1, round(left / 60))
-                    if key.startswith("half"):
-                        out.append((title, t("{name} 已經用了一半，今天剩 {left} 分鐘（額度 {limit} 分）。",
-                                             name=name, left=left_min, limit=limit_min)))
-                    elif key.startswith("p"):
-                        pct = key[1:].split("+")[0].split("r")[0]
-                        out.append((title, t("{name} 今天剩 {left} 分鐘（剩 {pct}%）。", name=name, left=left_min, pct=pct)))
-                    else:
-                        out.append((title, t("{name} 今天剩 {left} 分鐘。", name=name, left=left_min)))
+            out += self._one(day, a["target"], name, dict(a, exhausted=own_out),
+                             float(a.get("used", 0)) + pending(a), title, until, quiet_below)
         return out
+
+    def _one(self, day, target, name, a, used, title, until, quiet_below, out_text=None) -> list[tuple[str, str]]:
+        bonus = int(a.get("bonus", 0))
+        limit_min = a["minutes"] + bonus           # 看影片換到的加時也算進上限
+        sfx = (f"+{bonus}" if bonus else "") + (f"r{a['resets']}" if a.get("resets") else "")   # 加時 / 額度重置券後門檻重新計算
+        left = limit_min * 60 - used
+        if a.get("exhausted"):
+            if self._mark(day, target, "out" + sfx):
+                return [(title, out_text(limit_min) if out_text else
+                         t("{name} 今天的 {limit} 分鐘用完了，{until}。", name=name, limit=limit_min, until=until))]
+            return []
+        if left <= 0:
+            return []
+        crossed = [(k + sfx, sec) for k, sec in thresholds_for(limit_min) if left <= sec]
+        if not crossed:
+            return []
+        key, _ = min(crossed, key=lambda x: x[1])   # 一次跨過好幾個門檻時，只通知最接近的那個
+        fresh = {k: self._mark(day, target, k) for k, _ in crossed}   # 比較大的門檻一起標記，避免之後補發
+        if not (fresh[key] and dict(crossed)[key] > quiet_below):
+            return []
+        left_min = max(1, round(left / 60))
+        if key.startswith("half"):
+            return [(title, t("{name} 已經用了一半，今天剩 {left} 分鐘（額度 {limit} 分）。",
+                              name=name, left=left_min, limit=limit_min))]
+        if key.startswith("p"):
+            pct = key[1:].split("+")[0].split("r")[0]
+            return [(title, t("{name} 今天剩 {left} 分鐘（剩 {pct}%）。", name=name, left=left_min, pct=pct))]
+        return [(title, t("{name} 今天剩 {left} 分鐘。", name=name, left=left_min))]
 
 
 def notify(title: str, body: str) -> str:

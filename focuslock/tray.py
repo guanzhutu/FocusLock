@@ -99,12 +99,22 @@ def describe(st: dict | None) -> tuple[str, list[str], bool, bool]:
     else:
         head = t("🔓 自由時間")
     lines, out = [], False
+    tot = st.get("allowance_total")
+    if tot:                                    # 共用總額度放第一行
+        if tot.get("exhausted"):
+            lines.append(t("{name}　已用完", name=t("共用總額度")))
+            out = True
+        else:
+            lines.append(t("{name}　剩 {left}", name=t("共用總額度"),
+                           left=_fmt_left(tot.get("limit", tot["minutes"] * 60) - tot.get("used", 0))))
     for a in st.get("allowances", []):
         name = (site_label(a["target"]) if a["kind"] == "site" else app_label(a["target"])) or a["target"]
         left = a.get("limit", a["minutes"] * 60) - a.get("used", 0)
         if a.get("exhausted"):
             lines.append(t("{name}　已用完", name=name))
-            out = True
+            out = out or bool(a.get("own_out", True))     # 被總額度封鎖的項目不另外算（券要用在總額度）
+        elif not a.get("enforced", True):     # 只看總額度：個別項目只顯示已用
+            lines.append(t("{name}　已用 {used}", name=name, used=_fmt_left(a.get("used", 0))))
         else:
             lines.append(t("{name}　剩 {left}", name=name, left=_fmt_left(left)))
     return head, lines, enforcing, out

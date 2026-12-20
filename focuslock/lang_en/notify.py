@@ -8,4 +8,7 @@ EN = {
         "{name}: half used, {left} min left today ({limit} min allowance).",
     "{name} 今天剩 {left} 分鐘（剩 {pct}%）。": "{name}: {left} min left today ({pct}% left).",
     "{name} 今天剩 {left} 分鐘。": "{name}: {left} min left today.",
+
+    "共用總額度": "Shared limit",
+    "共用總額度（{limit} 分鐘）用完了，所有額度項目{until}。": "Shared limit ({limit} min) used up. All allowance items: {until}.",
 }

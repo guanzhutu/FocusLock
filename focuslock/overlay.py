@@ -31,29 +31,44 @@ def fmt_left(sec: float) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
-def timer_text(exe: str, site: str, allowances, extra_sites=None, extra_apps=None, exceptions=()):
+def timer_text(exe: str, site: str, allowances, extra_sites=None, extra_apps=None, exceptions=(), total=None):
     """前景是 exe（網站 site）時要顯示的文字：(文字, 是否快用完)；跟額度無關就回 None。
-    extra_*：小幫手已經記錄、引擎還不知道的使用量（還沒回報或剛回報還沒更新狀態）。"""
+    extra_*：小幫手已經記錄、引擎還不知道的使用量（還沒回報或剛回報還沒更新狀態）。
+    total：引擎狀態裡的共用總額度；前景是任何額度項目時，總額度比較快用完就顯示「共用總額度　剩 8:42」。"""
     from focuslock.catalog import app_label, site_label
     from focuslock.core import site_matches, url_is_excepted
+
+    def extra_for(a) -> float:
+        if a["kind"] == "site":
+            return sum(v for h, v in (extra_sites or {}).items()
+                       if site_matches(h, a["target"]) and not url_is_excepted(h, exceptions))
+        return (extra_apps or {}).get(a["target"], 0.0)
+
     best = None
+    matched = False
     for a in allowances or []:
         if a.get("exhausted"):
             continue
         if a["kind"] == "site":
             if not site or not site_matches(site, a["target"]) or url_is_excepted(site, exceptions):
                 continue
-            extra = sum(v for h, v in (extra_sites or {}).items()
-                        if site_matches(h, a["target"]) and not url_is_excepted(h, exceptions))
+            extra = extra_for(a)
             name = site_label(a["target"]) or a["target"]
         else:
             if not exe or exe.lower() != a["target"].lower():
                 continue
             extra = (extra_apps or {}).get(exe, 0.0)
             name = app_label(a["target"]) or a["target"]
+        matched = True
+        if not a.get("enforced", True):             # 共用總額度模式：個別分鐘數不算
+            continue
         left = a.get("limit", a["minutes"] * 60) - a.get("used", 0) - extra
         if best is None or left < best[0]:          # 網站和瀏覽器程式都有額度時，顯示比較快用完的
             best = (left, name)
+    if total and matched and not total.get("exhausted"):
+        left = total.get("limit", total["minutes"] * 60) - total.get("used", 0) - sum(extra_for(a) for a in allowances)
+        if best is None or left < best[0]:
+            best = (left, t("共用總額度"))
     if best is None or best[0] > SHOW_SECONDS:
         return None
     left, name = best
