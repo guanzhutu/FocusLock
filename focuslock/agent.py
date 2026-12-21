@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from focuslock.common import DEV, PORT, data_dir, send_request  # noqa: E402
 from focuslock.usage import (IDLE_LIMIT, Tracker, display_required, file_description,  # noqa: E402
-                             idle_seconds, is_fullscreen)
+                             idle_seconds, is_fullscreen, visible_windows)
 from focuslock.core import site_matches, url_is_excepted, url_matches_keyword  # noqa: E402
 from focuslock.notify import AllowanceNotifier, notify  # noqa: E402
 import threading  # noqa: E402
@@ -320,9 +320,7 @@ class Agent:
         self.pending = None      # 已嘗試導到封鎖頁、還沒成功的視窗
         # 使用時間
         self.tracker = Tracker()
-        self.track_key = (None, "")
-        self.track_site = ""
-        self.track_url_at = float("-inf")
+        self.site_cache: dict = {}         # 瀏覽器視窗 → {"title", "site", "at"}（每個視窗各自記住目前的網站）
         self.app_names: dict[str, str] = {}
         # 浮動小計時器：引擎上次給的額度狀態 + 已經回報、但引擎狀態還沒反映的使用量
         self.allowances: list[dict] = []
@@ -343,30 +341,87 @@ class Agent:
             except Exception as e:
                 log.info("系統匣圖示無法啟動：%s", e)
 
+    def _site_of(self, hwnd, title: str, now: float) -> str:
+        """瀏覽器視窗目前分頁的網域。標題變了或過了 SITE_REREAD 秒才重讀網址列。
+        全螢幕看影片時網址列不見、讀不到網址 → 沿用同一個視窗上次讀到的網站（不然整段影片都不算）。"""
+        c = self.site_cache.get(hwnd)
+        if c and c["title"] == title and now - c["at"] < SITE_REREAD:
+            return c["site"]
+        url = self.reader.url(hwnd)
+        host = url_host(url)
+        local = host in ("localhost",) or host.replace(".", "").isdigit()   # 127.0.0.1 等本機頁面不算網站
+        site = host if ("." in host and not local and not is_block_page(url)) else ""
+        if not url and c and c["site"] and is_fullscreen(hwnd):
+            site = c["site"]
+        if len(self.site_cache) > 50:
+            self.site_cache = {h: v for h, v in self.site_cache.items() if now - v["at"] < 600}
+        self.site_cache[hwnd] = {"title": title, "site": site, "at": now}
+        return site
+
+    def _member(self, kind: str, target: str) -> bool:
+        """target 是不是今天共用總額度的成員。"""
+        if not target or not self.total:
+            return False
+        for m in self.total.get("items", []):
+            if m["kind"] != kind:
+                continue
+            if kind == "app" and target.lower() == m["target"].lower():
+                return True
+            if kind == "site" and site_matches(target, m["target"]) and not url_is_excepted(target, self.exceptions):
+                return True
+        return False
+
+    def _add_delta(self, exe: str, site: str, dt: float) -> None:
+        if exe:
+            self.delta_apps[exe] = self.delta_apps.get(exe, 0.0) + dt
+        if site:
+            self.delta_sites[site] = self.delta_sites.get(site, 0.0) + dt
+
+    def _count_visible(self, fg, exe: str, site: str, dt: float, now: float) -> None:
+        """前景以外、但顯示在螢幕上的視窗（另一個螢幕、並排的視窗）也算：縮小或被擋住的不算。
+        同一個程式 / 網站每秒只算一次；共用總額度的成員每秒最多扣一份（兩個螢幕都開分心網站，也只扣一秒）。"""
+        seen_apps, seen_sites = {exe}, ({site} if site else set())
+        member_used = self._member("app", exe) or self._member("site", site)
+        for h in visible_windows():
+            if not h or h == fg:
+                continue
+            e, path = exe_info(h)
+            if not e:
+                continue
+            title = window_text(h)
+            st = self._site_of(h, title, now) if is_browser(h) else ""
+            e2 = e if e not in seen_apps else ""
+            s2 = st if st and st not in seen_sites else ""
+            if e2 and self._member("app", e2):
+                e2, member_used = ("" if member_used else e2), True
+            if s2 and self._member("site", s2):
+                s2, member_used = ("" if member_used else s2), True
+            if not e2 and not s2:
+                continue
+            if e2:
+                seen_apps.add(e2)
+                if e2 not in self.app_names:
+                    self.app_names[e2] = file_description(path) if path else ""
+            if s2:
+                seen_sites.add(s2)
+            self._add_delta(e2, s2, dt)
+            self.tracker.add_visible(e2, s2, dt, self.app_names.get(e2, ""))
+
     def track(self, now: float) -> None:
-        """記錄這一刻的前景程式（和瀏覽器網域）的使用時間。"""
+        """記錄這一刻的前景程式（和瀏覽器網域）的使用時間；其他螢幕上看得到的視窗也一起算。"""
         fg = u32.GetForegroundWindow()
         exe, path = exe_info(fg) if fg else ("", "")
-        key = (fg, window_text(fg) if fg else "")
-        site = ""
-        if fg and is_browser(fg):
-            if key != self.track_key or now - self.track_url_at >= SITE_REREAD:
-                url = self.reader.url(fg)
-                host = url_host(url)
-                local = host in ("localhost",) or host.replace(".", "").isdigit()   # 127.0.0.1 等本機頁面不算網站
-                self.track_site = host if ("." in host and not local and not is_block_page(url)) else ""
-                self.track_url_at = now
-            site = self.track_site
-        self.track_key = key
+        site = self._site_of(fg, window_text(fg), now) if fg and is_browser(fg) else ""
         if exe and exe not in self.app_names:
             self.app_names[exe] = file_description(path) if path else ""
         active = bool(fg) and (idle_seconds() < IDLE_LIMIT or is_fullscreen(fg) or display_required())
         counted = self.tracker.add(now, exe, site, active, self.app_names.get(exe, ""))
         if counted:
-            if exe:
-                self.delta_apps[exe] = self.delta_apps.get(exe, 0.0) + counted
-            if site:
-                self.delta_sites[site] = self.delta_sites.get(site, 0.0) + counted
+            self._add_delta(exe, site, counted)
+            try:
+                self._count_visible(fg, exe, site, counted, now)
+            except Exception as e:          # 額外的視窗算不到也不能影響前景的記錄
+                log.info("其他視窗的使用時間沒算到：%s", e)
         if now - self.last_report >= REPORT_EVERY and (self.delta_apps or self.delta_sites):
             self.report_usage(now)
         self.update_overlay(fg, exe, site)

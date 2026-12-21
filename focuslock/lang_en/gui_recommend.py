@@ -36,4 +36,10 @@ EN = {
     "確認套用": "Confirm",
     "確定嗎？": "Are you sure?",
     "已套用。": "Applied.",
+    "（已封鎖・已有額度）": "(blocked · has allowance)",
+    "（共用）": "(shared)",
+    "・已封鎖": " · blocked",
+    "共用總額度（加到「{plan}」，{when}）：": "Shared allowance (added to {plan}, {when}): ",
+    "（{items} 在封鎖清單裡：清單封鎖的時段一律封鎖；其他時間照額度計算。）":
+        "({items} are in a block list: blocked during that list's blocks; otherwise the allowance applies.)",
 }

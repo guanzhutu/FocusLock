@@ -36,10 +36,17 @@ class RecommendDialog(tk.Toplevel):
         lists = st.get("lists", [])
         self.lists = lists
         summary = R.summarize(days)
+        # 「已有額度」看的是每日額度分頁現在顯示的那一份（勾選的日子的各自額度／共用總額度），和封鎖清單分開判斷
+        tab = getattr(app, "allowance_tab", None)
+        self.shared = bool(tab and tab.view == "shared")
+        try:
+            allow_list = tab.viewed_allowances() if tab else st.get("allowances", [])
+        except Exception:
+            allow_list = st.get("allowances", [])
         rows = R.build(summary,
                        blocked_sites=[s for x in lists for s in x["sites"]],
                        blocked_apps=[a for x in lists for a in x["apps"]],
-                       allowances=st.get("allowances", []), exceptions=st.get("exceptions", []))
+                       allowances=allow_list, exceptions=st.get("exceptions", []))
 
         head = t("根據最近 {days} 天的使用時間（有紀錄的 {n} 天平均）。"
                  "全部預設「不處理」，需要限制的再自己改成「加入封鎖清單」或「每日額度」（分鐘數已先填好約目前平均的一半）。",
@@ -60,18 +67,20 @@ class RecommendDialog(tk.Toplevel):
         for i, r in enumerate(rows, start=1):
             kind = "網站" if r["kind"] == "site" else "程式"
             name = r["label"] if r["label"] == r["target"] else t("{label}（{target}）", label=r["label"], target=r["target"])
-            blocked = r["status"] == "已封鎖"
-            has_allowance = r["status"] == "已有額度"
-            fg = MUTED if blocked else ("#1f2328" if r["known"] else "#444")
+            # 封鎖清單和每日額度分開（2026-12-20）：已封鎖的還能設額度，已有額度的還能加入封鎖；兩邊都有才整列不能選
+            blocked = r.get("blocked", r["status"] == "已封鎖")
+            has_allowance = r.get("allowed", r["status"] == "已有額度")
+            fg = MUTED if blocked and has_allowance else ("#1f2328" if r["known"] else "#444")
             ttk.Label(g, text=f"{'★ ' if r['known'] else ''}{name}", foreground=fg).grid(row=i, column=0, sticky="w", padx=6)
-            ttk.Label(g, text=hm(r["avg"]), foreground=fg).grid(row=i, column=1, sticky="w", padx=6)
-            if blocked:
-                ttk.Label(g, text=t("（已封鎖）"), foreground=MUTED).grid(row=i, column=2, sticky="w", padx=6)
+            ttk.Label(g, text=hm(r["avg"]) + (t("・已封鎖") if blocked and not has_allowance else ""),
+                      foreground=fg).grid(row=i, column=1, sticky="w", padx=6)
+            if blocked and has_allowance:
+                ttk.Label(g, text=t("（已封鎖・已有額度）"), foreground=MUTED).grid(row=i, column=2, columnspan=2, sticky="w", padx=6)
                 continue
             act = tk.StringVar(value=t(ACTIONS[r["suggest"]]))
             mins = tk.StringVar(value=str(r["minutes"]))
-            # 已有每日額度的還是可以加入封鎖清單（封鎖優先）；只是不能再設一次額度
-            choices = [t(ACTIONS["none"]), t(ACTIONS["block"])] if has_allowance else [t(v) for v in ACTIONS.values()]
+            choices = [t(ACTIONS["none"])] + ([] if blocked else [t(ACTIONS["block"])]) \
+                + ([] if has_allowance else [t(ACTIONS["allowance"])])
             cmb = ttk.Combobox(g, state="readonly", values=choices, textvariable=act, width=12)
             cmb.grid(row=i, column=2, sticky="w", padx=6, pady=1)
             cell = ttk.Frame(g)
@@ -80,8 +89,11 @@ class RecommendDialog(tk.Toplevel):
             if has_allowance:
                 ttk.Label(cell, text=t("（已有額度）"), foreground=MUTED).pack(side="left")
             else:
-                sp.pack(side="left")
-                ttk.Label(cell, text=t("分")).pack(side="left", padx=(2, 0))
+                if self.shared:
+                    ttk.Label(cell, text=t("（共用）"), foreground=MUTED).pack(side="left")
+                else:
+                    sp.pack(side="left")
+                    ttk.Label(cell, text=t("分")).pack(side="left", padx=(2, 0))
 
             def sync(_=None, sp=sp, act=act):
                 sp.state(["!disabled"] if act.get() == t(ACTIONS["allowance"]) else ["disabled"])
@@ -101,6 +113,9 @@ class RecommendDialog(tk.Toplevel):
         ttk.Button(bar, text=t("取消"), command=self.destroy).pack(side="right")
         ttk.Button(bar, text=t("套用"), command=self.apply).pack(side="right", padx=6)
 
+    def items_rows(self) -> list[dict]:
+        return [r for r, _k, _a, _m in self.items]
+
     def apply(self):
         blocks, allows = [], []
         keys = action_keys()
@@ -108,6 +123,8 @@ class RecommendDialog(tk.Toplevel):
             a = keys.get(act.get()) or ACTION_KEYS.get(act.get(), "none")
             if a == "block":
                 blocks.append(r)
+            elif a == "allowance" and self.shared:
+                allows.append({"kind": r["kind"], "target": r["target"]})
             elif a == "allowance":
                 try:
                     m = int(mins.get())
@@ -122,14 +139,23 @@ class RecommendDialog(tk.Toplevel):
         lines = []
         if blocks:
             lines.append(t("加入「{list}」封鎖清單：", list=lst["name"]) + t("、").join(r["target"] for r in blocks))
-            both = [r["target"] for r in blocks if r["status"] == "已有額度"]
+            both = [r["target"] for r in blocks if r.get("allowed", r["status"] == "已有額度")]
             if both:
                 lines.append(t("（{items} 已有每日額度：額度照樣計算，這份清單封鎖的時段一律封鎖、不看剩多少額度。）",
                                items=t("、").join(both)))
         if allows:
             tab = self.app.allowance_tab
-            lines.append(t("每日額度（加到「{plan}」，{when}）：", plan=tab.edit_name(), when=tab.when_text(tighter=True))
-                         + t("、").join(t("{target} {m} 分", target=a["target"], m=a["minutes"]) for a in allows))
+            if self.shared:
+                lines.append(t("共用總額度（加到「{plan}」，{when}）：", plan=tab.edit_name(),
+                               when=tab.when_text(tighter=True, mode="shared"))
+                             + t("、").join(a["target"] for a in allows))
+            else:
+                lines.append(t("每日額度（加到「{plan}」，{when}）：", plan=tab.edit_name(), when=tab.when_text(tighter=True))
+                             + t("、").join(t("{target} {m} 分", target=a["target"], m=a["minutes"]) for a in allows))
+            both = [r["target"] for r in self.items_rows() if r.get("blocked") and any(a["target"] == r["target"] for a in allows)]
+            if both:
+                lines.append(t("（{items} 在封鎖清單裡：清單封鎖的時段一律封鎖；其他時間照額度計算。）",
+                               items=t("、").join(both)))
         if not messagebox.askyesno(t("確認套用"), "\n\n".join(lines) + "\n\n" + t("確定嗎？"), parent=self):
             return
         if blocks:
@@ -143,7 +169,7 @@ class RecommendDialog(tk.Toplevel):
                 self.app.reload_lists(force=True)
         if allows:
             tab = self.app.allowance_tab
-            if not tab.save_items(tab._current() + allows):
+            if not (tab.save_shared_members(allows) if self.shared else tab.save_items(tab._current() + allows)):
                 return
         self.app.render()
         messagebox.showinfo(t("推薦"), t("已套用。"), parent=self)

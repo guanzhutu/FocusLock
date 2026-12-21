@@ -47,6 +47,16 @@ class TimerText(unittest.TestCase):
         self.assertEqual(O.timer_text("chrome.exe", "youtube.com", [chrome, YT])[0], "YouTube　剩 8:42")
 
 
+    def test_shared_limit_shows_from_sixty_minutes(self):
+        # 共用總額度模式：成員沒有自己的分鐘數（enforced False），倒數的是整個共用池
+        m = [dict(YT, enforced=False, used=0), dict(DC, enforced=False, used=0)]
+        tot = {"minutes": 240, "limit": 240 * 60, "used": 180 * 60, "exhausted": False}
+        self.assertEqual(O.timer_text("chrome.exe", "youtube.com", m, total=tot), ("共用總額度　剩 1:00:00", False))
+        self.assertEqual(O.timer_text("discord.exe", "", m, total=dict(tot, used=200 * 60))[0], "共用總額度　剩 40:00")
+        self.assertIsNone(O.timer_text("chrome.exe", "youtube.com", m, total=dict(tot, used=180 * 60 - 1)))   # 剩 60:01
+        self.assertIsNone(O.timer_text("winword.exe", "", m, total=tot))           # 不是成員 → 不顯示
+        self.assertTrue(O.timer_text("chrome.exe", "youtube.com", m, total=dict(tot, used=236 * 60))[1])   # 剩 4 分 → 紅色
+
 class TrayToggle(unittest.TestCase):
     def test_menu_has_toggle(self):
         from focuslock import tray as T

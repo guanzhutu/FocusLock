@@ -20,6 +20,7 @@ from focuslock.i18n import t
 log = logging.getLogger("focuslock.agent")
 
 SHOW_SECONDS = 10 * 60          # 剩這麼多以內才出現（平常不打擾）
+SHOW_SECONDS_TOTAL = 60 * 60    # 共用總額度：剩 60 分鐘以內就出現（好幾個網站共用，早點看到剩多少）
 WARN_SECONDS = 5 * 60           # 剩這麼多以內變紅色
 
 
@@ -63,13 +64,15 @@ def timer_text(exe: str, site: str, allowances, extra_sites=None, extra_apps=Non
         if not a.get("enforced", True):             # 共用總額度模式：個別分鐘數不算
             continue
         left = a.get("limit", a["minutes"] * 60) - a.get("used", 0) - extra
+        if left > SHOW_SECONDS:                     # 各自額度：剩 10 分鐘以內才顯示
+            continue
         if best is None or left < best[0]:          # 網站和瀏覽器程式都有額度時，顯示比較快用完的
             best = (left, name)
     if total and matched and not total.get("exhausted"):
         left = total.get("limit", total["minutes"] * 60) - total.get("used", 0) - sum(extra_for(a) for a in allowances)
-        if best is None or left < best[0]:
+        if left <= SHOW_SECONDS_TOTAL and (best is None or left < best[0]):   # 共用總額度：剩 60 分鐘以內就顯示
             best = (left, t("共用總額度"))
-    if best is None or best[0] > SHOW_SECONDS:
+    if best is None:
         return None
     left, name = best
     return t("{name}　剩 {left}", name=name, left=fmt_left(left)), left <= WARN_SECONDS

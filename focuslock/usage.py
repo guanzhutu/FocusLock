@@ -134,6 +134,81 @@ def is_fullscreen(hwnd) -> bool:
     return r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom
 
 
+# ------------------------------------------------------------------ 螢幕上看得到的視窗
+COVER_STOP = 0.6     # 一個視窗蓋住螢幕這麼多 → 它後面的視窗當作看不到
+COVER_MIN = 0.2      # 比這小的視窗（小工具、通知、子母畫面以外的小框）不算
+SHELL_CLASSES = {"Progman", "WorkerW"}   # 桌面：碰到就表示這個螢幕後面沒有視窗了（工作列太小，本來就不算）
+_dwm = ctypes.WinDLL("dwmapi")
+_dwm.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+_u32.IsIconic.argtypes = [wintypes.HWND]
+_u32.IsWindowVisible.argtypes = [wintypes.HWND]
+_u32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+_u32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+_u32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+_ENUM = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+_u32.EnumWindows.argtypes = [_ENUM, wintypes.LPARAM]
+
+
+def pick_visible(windows) -> list:
+    """windows：由上到下（z-order）的 (hwnd, 螢幕, 蓋住螢幕的比例, 是否桌面)。
+    回傳每個螢幕上看得到的視窗：從最上層往下，蓋住 COVER_MIN 以上的都算，碰到蓋住 COVER_STOP 以上的
+    （例如最大化）或桌面就停；後面的被擋住，看不到。"""
+    done, out = set(), []
+    for hwnd, mon, cover, shell in windows:
+        if mon in done:
+            continue
+        if shell:
+            done.add(mon)
+            continue
+        if cover < COVER_MIN:
+            continue
+        out.append(hwnd)
+        if cover >= COVER_STOP:
+            done.add(mon)
+    return out
+
+
+def _cloaked(hwnd) -> bool:
+    v = wintypes.DWORD()
+    if _dwm.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(v), ctypes.sizeof(v)) != 0:   # DWMWA_CLOAKED
+        return False
+    return bool(v.value)
+
+
+def visible_windows() -> list:
+    """所有螢幕上「看得到」的視窗（縮小、隱藏、其他虛擬桌面、工具視窗、被擋住的都不算）。"""
+    rows = []
+
+    def cb(hwnd, _):
+        if not _u32.IsWindowVisible(hwnd) or _u32.IsIconic(hwnd):
+            return True
+        buf = ctypes.create_unicode_buffer(64)
+        _u32.GetClassNameW(hwnd, buf, 64)
+        shell = buf.value in SHELL_CLASSES
+        if not shell:
+            ex = _u32.GetWindowLongW(hwnd, -20)              # GWL_EXSTYLE
+            if ex & 0x80 or ex & 0x20:                       # WS_EX_TOOLWINDOW（浮動計時器）/ WS_EX_TRANSPARENT
+                return True
+            if not _u32.GetWindowTextLengthW(hwnd) or _cloaked(hwnd):
+                return True
+        r = wintypes.RECT()
+        mi = _MONITORINFO(cbSize=ctypes.sizeof(_MONITORINFO))
+        mon = _u32.MonitorFromWindow(hwnd, 2)
+        if not _u32.GetWindowRect(hwnd, ctypes.byref(r)) or not _u32.GetMonitorInfoW(mon, ctypes.byref(mi)):
+            return True
+        m = mi.rcMonitor
+        w = max(0, min(r.right, m.right) - max(r.left, m.left))
+        h = max(0, min(r.bottom, m.bottom) - max(r.top, m.top))
+        area = max(1, (m.right - m.left) * (m.bottom - m.top))
+        rows.append((hwnd, mon, w * h / area, shell))
+        return True
+    try:
+        _u32.EnumWindows(_ENUM(cb), 0)
+    except OSError:
+        return []
+    return pick_visible(rows)
+
+
 def file_description(path: str) -> str:
     """讀執行檔的「檔案描述」，例如 chrome.exe → Google Chrome。"""
     try:
@@ -191,6 +266,19 @@ class Tracker:
         if now - self.last_flush >= FLUSH_EVERY:
             self.flush(now)
         return counted
+
+    def add_visible(self, exe: str, site: str, dt: float, display_name: str = "") -> None:
+        """前景以外、但顯示在螢幕上的視窗（例如另一個螢幕的影片）：算進程式 / 網站，不加總時間（總時間是人坐在電腦前的時間）。"""
+        if dt <= 0:
+            return
+        d = self.data
+        if exe and exe not in NOT_COUNTED:
+            d["apps"][exe] = d["apps"].get(exe, 0.0) + dt
+            if display_name and exe not in d["names"]:
+                d["names"][exe] = display_name
+        if site:
+            d["sites"][site] = d["sites"].get(site, 0.0) + dt
+        self.dirty = True
 
     def flush(self, now: float) -> None:
         self.last_flush = now

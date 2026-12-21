@@ -86,7 +86,8 @@ def status_label(status: str) -> str:
 def _row(kind, target, label, total, n, known, blocked, allowed) -> dict:
     avg = total / n
     status = "已封鎖" if blocked else ("已有額度" if allowed else "")
+    # 封鎖清單和每日額度是兩份清單（2026-12-20）：blocked / allowed 分開記，已封鎖的照樣可以設額度
     return {"kind": kind, "target": target, "label": label or target, "avg": avg, "total": total,
-            "known": known, "status": status,
+            "known": known, "status": status, "blocked": bool(blocked), "allowed": bool(allowed),
             "suggest": "none",                 # 全部預設不處理，使用者自己挑
             "minutes": suggested_minutes(avg)}

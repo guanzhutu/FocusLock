@@ -289,6 +289,7 @@ class AllowanceTab(ttk.Frame):
         self.pending: dict = {}      # (kind, target) -> 新分鐘數：在列表裡直接改、按「儲存變更」才送出
         self.pending_total: int | None = None   # 共用總額度的新分鐘數（未儲存）
         self._editor = None          # 正在輸入分鐘數的 Spinbox
+        self.editing = False         # 一般是「查看」：點哪天顯示哪天；按「編輯」才能勾好幾天、修改
         self._build()
 
     # ------------------------------------------------------------ 勾選的日子 → 方案
@@ -432,14 +433,26 @@ class AllowanceTab(ttk.Frame):
         plan.pack(fill="x", padx=12, pady=(6, 4))
         r1 = ttk.Frame(plan)
         r1.pack(fill="x", padx=8, pady=(6, 0))
+        self.btn_edit = ttk.Button(r1, text=t("✎ 編輯"), style="Accent.TButton", command=self.toggle_edit)
+        self.btn_edit.pack(side="right", padx=(8, 0))
+        # 查看：一排日子按鈕，點哪天就顯示哪天
+        self.day_view = ttk.Frame(r1)
+        self.day_btns = []
+        for i in range(7):
+            b = ttk.Button(self.day_view, style="Seg.TButton", width=-3,      # 負數 = 最小寬度，照文字長短
+                           command=lambda i=i: self._set_ticked({i}))
+            b.pack(side="left")
+            self.day_btns.append(b)
+        # 編輯：勾選要改的日子（可以一次勾好幾天）
+        self.day_edit = ttk.Frame(r1)
         self.day_vars = [tk.BooleanVar(value=False) for _ in range(7)]
         self.day_cbs = []
         for i, var in enumerate(self.day_vars):
-            cb = ttk.Checkbutton(r1, text=_wd(i), variable=var, command=lambda i=i: self._on_tick(i))
+            cb = ttk.Checkbutton(self.day_edit, text=_wd(i), variable=var, command=lambda i=i: self._on_tick(i))
             cb.pack(side="left", padx=(0, 4))
             self.day_cbs.append(cb)
         for label, idx in ((t("全部"), range(7)), (t("週末"), (5, 6)), (t("平日"), range(5))):
-            ttk.Button(r1, text=label, width=max(6, len(label) + 1),
+            ttk.Button(self.day_edit, text=label, width=max(6, len(label) + 1),
                        command=lambda idx=idx: self._set_ticked(set(idx))).pack(side="right", padx=(4, 0))
         r2 = ttk.Frame(plan)
         r2.pack(fill="x", padx=8, pady=(2, 4))
@@ -487,15 +500,17 @@ class AllowanceTab(ttk.Frame):
 
         row = ttk.Frame(self)
         row.pack(fill="x", padx=12)
-        ttk.Button(row, text=t("✓ 勾選常用…"), command=lambda: AllowancePicker(self)).pack(side="left")
-        ttk.Button(row, text=t("新增其他…"), command=self.add_dialog).pack(side="left", padx=(4, 0))
+        self.edit_tools = ttk.Frame(row)     # 只在編輯時顯示
+        ttk.Button(self.edit_tools, text=t("✓ 勾選常用…"), command=lambda: AllowancePicker(self)).pack(side="left")
+        ttk.Button(self.edit_tools, text=t("新增其他…"), command=self.add_dialog).pack(side="left", padx=(4, 0))
         txt_del = t("刪除")
-        self.btn_del = ttk.Button(row, text=txt_del, width=max(6, len(txt_del) + 1), command=self.delete_selected)
+        self.btn_del = ttk.Button(self.edit_tools, text=txt_del, width=-max(6, len(txt_del) + 1),
+                                  command=self.delete_selected)
         self.btn_del.pack(side="left", padx=4)
-        self.btn_save = ttk.Button(row, text=t("儲存變更"), style="Accent.TButton", command=self.save_pending)
+        self.btn_save = ttk.Button(self.edit_tools, text=t("儲存變更"), style="Accent.TButton", command=self.save_pending)
         self.btn_save.pack(side="left", padx=(8, 0))
         txt_discard = t("放棄")
-        self.btn_discard = ttk.Button(row, text=txt_discard, width=max(6, len(txt_discard) + 1),
+        self.btn_discard = ttk.Button(self.edit_tools, text=txt_discard, width=-max(6, len(txt_discard) + 1),
                                       command=self.discard_pending)
         self.btn_discard.pack(side="left", padx=4)
         self.btn_earn = ttk.Button(row, text=t("🎓 換時間…"), style="Accent.TButton", command=self.earn)
@@ -523,6 +538,7 @@ class AllowanceTab(ttk.Frame):
         rs.pack(side="bottom", fill="x", padx=12, pady=(6, 10), before=box)
         self.lbl_pending.pack(side="bottom", anchor="w", padx=12, pady=(6, 0), before=box)
         row.pack(side="bottom", fill="x", padx=12, before=box)
+        self._update_edit_ui()
         self._update_mode_bar()
         self._update_buttons()
 
@@ -551,7 +567,10 @@ class AllowanceTab(ttk.Frame):
             var.set(i in self.ticked)
             cb.config(style="Today.TCheckbutton" if i == ti else "TCheckbutton")
         info = self.plan_info()
-        edit = t("正在編輯：{days}（今天是{today}）", days=self.edit_name(), today=day_label(ti))
+        if self.editing:
+            edit = t("正在編輯：{days}（今天是{today}）", days=self.edit_name(), today=day_label(ti))
+        else:
+            edit = t("顯示：{days}。按「✎ 編輯」才能修改（可以一次勾好幾天）。", days=self.edit_name())
         if info and info["mixed"]:
             edit += "\n" + t("這幾天目前設定不同，顯示的是{day}的設定；儲存後這幾天會一樣", day=day_label(info["base_day"]))
         self.lbl_edit.config(text=edit, foreground=WARN if info and info["mixed"] else MUTED)
@@ -570,6 +589,7 @@ class AllowanceTab(ttk.Frame):
             self.btn_cancel_ov.pack(side="right")
         else:
             self.btn_cancel_ov.pack_forget()
+        self._update_edit_ui()
 
         nxt = st.get("allowances_next")
         if nxt:
@@ -602,7 +622,7 @@ class AllowanceTab(ttk.Frame):
             self.btn_use.pack_forget()
             self.lbl_mode.config(text="")
             return
-        if self.view != in_use:
+        if self.view != in_use and self.editing:
             self.btn_use.pack(side="left", padx=(10, 0), before=self.lbl_mode)
         else:
             self.btn_use.pack_forget()
@@ -615,6 +635,43 @@ class AllowanceTab(ttk.Frame):
         else:
             note = t("✓ = 這幾天使用中")
         self.lbl_mode.config(text=note, foreground=color)
+
+    def _update_edit_ui(self):
+        """查看 / 編輯：換日子的方式、編輯按鈕、下方的修改工具。"""
+        ti = self.today_idx() if self.status else None
+        if self.editing:
+            self.day_view.pack_forget()
+            self.day_edit.pack(side="left", fill="x", expand=True)
+            self.btn_edit.config(text=t("完成"), style="TButton")
+            self.edit_tools.pack(side="left")
+        else:
+            self.day_edit.pack_forget()
+            self.day_view.pack(side="left")
+            self.btn_edit.config(text=t("✎ 編輯"), style="Accent.TButton")
+            self.edit_tools.pack_forget()
+        for i, b in enumerate(self.day_btns):
+            b.config(text=t("{d}（今天）", d=_wd(i)) if i == ti else _wd(i),
+                     style="SegOn.TButton" if i in self.ticked else "Seg.TButton")
+
+    def toggle_edit(self):
+        """查看 ↔ 編輯。結束編輯時還沒儲存的修改要先確認放棄；勾了好幾天就回到其中一天（有今天就今天）。"""
+        if not self.editing:
+            self.editing = True
+        else:
+            self._close_editor(commit=True)
+            if not self._confirm_drop_pending():
+                return
+            self.editing = False
+            if len(self.ticked) > 1:
+                ti = self.today_idx()
+                self.ticked = {ti} if ti in self.ticked else {min(self.ticked)}
+                self._view_set = False
+        self._last = None
+        if self.status:
+            self.update_status(self.status)
+        else:
+            self._update_edit_ui()
+            self._update_mode_bar()
 
     def has_pending(self) -> bool:
         return bool(self.pending) or self.pending_total is not None
@@ -683,14 +740,14 @@ class AllowanceTab(ttk.Frame):
         in_effect = active and self.today_mode() == "items"     # 今天用各自額度 → 顯示使用量
         eff = {(a["kind"], a["target"]): a for a in st.get("allowances", [])} if in_effect else {}
         self.pending = {k: v for k, v in self.pending.items() if any((a["kind"], a["target"]) == k for a in items)}
-        snap = ("items", self.edit_id, active, in_effect, [(a["target"], a["minutes"]) for a in items],
+        snap = ("items", self.editing, self.edit_id, active, in_effect, [(a["target"], a["minutes"]) for a in items],
                 tuple(sorted(self.pending.items())),
                 [(a["target"], a["minutes"], int(a.get("used", 0)), a.get("exhausted"), a.get("own_out"))
                  for a in eff.values()], i18n.LANG)
         if snap == self._last:
             return
         self._last = snap
-        self.tree.heading("minutes", text=t("每天額度（點一下修改）"))
+        self.tree.heading("minutes", text=t("每天額度（點一下修改）") if self.editing else t("每天額度"))
         self.tree.heading("used", text=t("今天 已用 / 可用"))
         sel = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
@@ -701,9 +758,9 @@ class AllowanceTab(ttk.Frame):
             if new is not None:
                 mcell = t("{old} → {new} 分（未儲存）", old=a['minutes'], new=new)
             else:
-                mcell = t("{n} 分  ✎", n=a['minutes'])
+                mcell = t("{n} 分  ✎", n=a['minutes']) if self.editing else t("{n} 分", n=a['minutes'])
             if not active:
-                vals, tags = (kind, mcell, "—", t("今天沒勾選")), ("idle",)
+                vals, tags = (kind, mcell, "—", (t("今天沒勾選") if self.editing else t("不是今天"))), ("idle",)
             elif not in_effect:
                 vals, tags = (kind, mcell, "—", t("今天用共用總額度")), ("idle",)
             elif not e:
@@ -739,7 +796,7 @@ class AllowanceTab(ttk.Frame):
         active = self.editing_active()
         etot = st.get("allowance_total") if active else None        # 今天用共用總額度 → 顯示使用量
         eff = {(a["kind"], a["target"]): a for a in st.get("allowances", [])} if etot else {}
-        snap = ("shared", self.edit_id, active, cfg["minutes"], [(m["kind"], m["target"]) for m in members],
+        snap = ("shared", self.editing, self.edit_id, active, cfg["minutes"], [(m["kind"], m["target"]) for m in members],
                 self.pending_total,
                 None if not etot else (etot["minutes"], int(etot.get("used", 0)), etot.get("limit"),
                                        etot.get("exhausted"), etot.get("resets"), etot.get("bonus"),
@@ -748,7 +805,7 @@ class AllowanceTab(ttk.Frame):
         if snap == self._last:
             return
         self._last = snap
-        self.tree.heading("minutes", text=t("每天共用（點一下修改）"))
+        self.tree.heading("minutes", text=t("每天共用（點一下修改）") if self.editing else t("每天共用"))
         self.tree.heading("used", text=t("今天 已用"))
         sel = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
@@ -756,9 +813,9 @@ class AllowanceTab(ttk.Frame):
         if self.pending_total is not None:
             mcell = t("{old} → {new}（未儲存）", old=hm(cfg["minutes"]), new=hm(self.pending_total))
         else:
-            mcell = t("{hm}  ✎", hm=hm(cfg["minutes"]))
+            mcell = t("{hm}  ✎", hm=hm(cfg["minutes"])) if self.editing else hm(cfg["minutes"])
         if not active:
-            vals, tags = ("", mcell, "—", t("今天沒勾選")), ("total", "idle")
+            vals, tags = ("", mcell, "—", (t("今天沒勾選") if self.editing else t("不是今天"))), ("total", "idle")
         elif not etot:
             vals, tags = ("", mcell, "—", t("今天用各自額度")), ("total", "idle")
         else:
@@ -783,7 +840,7 @@ class AllowanceTab(ttk.Frame):
             kind = t("網站") if m["kind"] == "site" else t("程式")
             e = eff.get((m["kind"], m["target"]))
             if not active:
-                vals, tags = (kind, t("共用"), "—", t("今天沒勾選")), ("idle",)
+                vals, tags = (kind, t("共用"), "—", (t("今天沒勾選") if self.editing else t("不是今天"))), ("idle",)
             elif not etot:
                 vals, tags = (kind, t("共用"), "—", t("今天用各自額度")), ("idle",)
             elif (m["kind"], m["target"]) not in today_members or not e:
@@ -862,7 +919,7 @@ class AllowanceTab(ttk.Frame):
     # ------------------------------------------------------------ 直接在列表裡改分鐘
     def _on_click(self, ev):
         iid = self.tree.identify_row(ev.y)
-        if not iid or self.tree.identify_region(ev.x, ev.y) != "cell":
+        if not self.editing or not iid or self.tree.identify_region(ev.x, ev.y) != "cell":
             return
         if self.tree.column(self.tree.identify_column(ev.x), "id") != "minutes":
             return
@@ -884,10 +941,11 @@ class AllowanceTab(ttk.Frame):
             else:
                 m.add_command(label=t("🎟 用額度券（這個額度還沒用完）"), state="disabled")
             m.add_command(label=t("🎓 換時間…"), command=self.earn)
-            m.add_separator()
-            m.add_command(label=t("修改共用總額度"), command=lambda: self._open_editor("total"))
-            if iid.startswith("m"):
-                m.add_command(label=t("刪除"), command=self.delete_selected)
+            if self.editing:
+                m.add_separator()
+                m.add_command(label=t("修改共用總額度"), command=lambda: self._open_editor("total"))
+                if iid.startswith("m"):
+                    m.add_command(label=t("刪除"), command=self.delete_selected)
         else:
             a = self._selected()
             e = next((x for x in self.status.get("allowances", [])
@@ -899,9 +957,10 @@ class AllowanceTab(ttk.Frame):
             else:
                 m.add_command(label=t("🎟 用額度券（這個額度還沒用完）"), state="disabled")
             m.add_command(label=t("🎓 換時間…"), command=self.earn)
-            m.add_separator()
-            m.add_command(label=t("修改分鐘"), command=lambda: self._open_editor(iid))
-            m.add_command(label=t("刪除"), command=self.delete_selected)
+            if self.editing:
+                m.add_separator()
+                m.add_command(label=t("修改分鐘"), command=lambda: self._open_editor(iid))
+                m.add_command(label=t("刪除"), command=self.delete_selected)
         try:
             m.tk_popup(ev.x_root, ev.y_root)
         finally:
@@ -909,11 +968,11 @@ class AllowanceTab(ttk.Frame):
 
     def _on_double(self, ev):
         iid = self.tree.identify_row(ev.y)
-        if iid == "total" or (self.view == "items" and iid and iid.isdigit()):
+        if self.editing and iid == "total" or (self.view == "items" and iid and iid.isdigit()):
             self._open_editor(iid)
 
     def _open_editor(self, iid):
-        if not iid or self._editor is not None:
+        if not self.editing or not iid or self._editor is not None:
             return
         if iid == "total":
             if self.view != "shared":
@@ -1144,6 +1203,17 @@ class AllowanceTab(ttk.Frame):
     def save_items(self, items) -> dict | None:
         """給推薦視窗用：直接存到勾選的日子的各自額度（不跳成功訊息）。"""
         return self._commit(items)
+
+    def viewed_allowances(self) -> list[dict]:
+        """推薦視窗用：額度分頁現在顯示的那一份清單（各自額度或共用總額度的成員）。"""
+        return self._members() if self.view == "shared" else self._current()
+
+    def save_shared_members(self, add: list[dict]) -> dict | None:
+        """給推薦視窗用：加進勾選的日子的共用總額度（不跳成功訊息）。"""
+        cfg = self._shared_cfg()
+        have = {(x["kind"], x["target"]) for x in cfg["items"]}
+        new = cfg["items"] + [{"kind": a["kind"], "target": a["target"]} for a in add if (a["kind"], a["target"]) not in have]
+        return self._commit(shared={"items": new, "minutes": cfg["minutes"]})
 
     def recommend(self):
         from focuslock.gui_recommend import RecommendDialog

@@ -68,6 +68,16 @@ class RecommendTest(unittest.TestCase):
         self.assertEqual(r["ptt.cc"]["suggest"], "none")
         self.assertEqual(r["discord.exe"]["status"], "已有額度")
 
+    def test_block_and_allowance_are_separate(self):
+        # 封鎖清單和每日額度是兩份清單：已封鎖的還沒有額度 → allowed False（推薦視窗還能設額度）
+        r = self.rows(blocked_sites=["ptt.cc"], allowances=[{"kind": "site", "target": "youtube.com"}])
+        self.assertTrue(r["ptt.cc"]["blocked"])
+        self.assertFalse(r["ptt.cc"]["allowed"])
+        self.assertTrue(r["youtube.com"]["allowed"])
+        self.assertFalse(r["youtube.com"]["blocked"])
+        r = self.rows(blocked_sites=["youtube.com"], allowances=[{"kind": "site", "target": "youtube.com"}])
+        self.assertTrue(r["youtube.com"]["blocked"] and r["youtube.com"]["allowed"])
+
     def test_minutes_rounding(self):
         self.assertEqual(R.suggested_minutes(7 * 60), 5)                # 最少 5 分
         self.assertEqual(R.suggested_minutes(100 * 60), 50)

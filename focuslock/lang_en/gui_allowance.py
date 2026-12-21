@@ -43,7 +43,7 @@ EN = {
     "✓ 勾選常用…": "✓ Common",
     "新增其他…": "+ Add",
     "儲存變更": "Save",
-    "放棄": "Discard",
+    "放棄": "Undo",
     "🎓 換時間…": "🎓 Earn time…",
     "★ 推薦…": "★ Ideas",
     "每天": "Every day",
@@ -225,4 +225,13 @@ EN = {
     "共用總額度的網站／程式沒有自己的分鐘數，全部共用一份時間。":
         "Websites / apps in the shared limit have no minutes of their own; they all share one allowance.",
     "「{target}」已經在共用總額度裡了": "\"{target}\" is already in the shared limit",
+    "✎ 編輯": "✎ Edit",
+    "完成": "Done",
+    "{d}（今天）": "{d} (today)",
+    "顯示：{days}。按「✎ 編輯」才能修改（可以一次勾好幾天）。":
+        "Showing: {days}. Press \"✎ Edit\" to make changes (you can tick several days).",
+    "每天額度": "Daily",
+    "每天共用": "Shared daily",
+    "{n} 分": "{n} min",
+    "不是今天": "Not today",
 }
