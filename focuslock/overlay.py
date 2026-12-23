@@ -33,7 +33,18 @@ def fmt_left(sec: float) -> str:
 
 
 def timer_text(exe: str, site: str, allowances, extra_sites=None, extra_apps=None, exceptions=(), total=None):
-    """前景是 exe（網站 site）時要顯示的文字：(文字, 是否快用完)；跟額度無關就回 None。
+    """前景是 exe（網站 site）時要顯示的文字：(文字, 是否快用完)；跟額度無關就回 None。"""
+    best = timer_best(exe, site, allowances, extra_sites, extra_apps, exceptions, total)
+    return format_timer(best) if best else None
+
+
+def format_timer(best) -> tuple[str, bool]:
+    left, name = best
+    return t("{name}　剩 {left}", name=name, left=fmt_left(left)), left <= WARN_SECONDS
+
+
+def timer_best(exe: str, site: str, allowances, extra_sites=None, extra_apps=None, exceptions=(), total=None):
+    """視窗是 exe（網站 site）時要倒數的 (剩幾秒, 名稱)；跟額度無關或還不用顯示就回 None。
     extra_*：小幫手已經記錄、引擎還不知道的使用量（還沒回報或剛回報還沒更新狀態）。
     total：引擎狀態裡的共用總額度；前景是任何額度項目時，總額度比較快用完就顯示「共用總額度　剩 8:42」。"""
     from focuslock.catalog import app_label, site_label
@@ -72,10 +83,7 @@ def timer_text(exe: str, site: str, allowances, extra_sites=None, extra_apps=Non
         left = total.get("limit", total["minutes"] * 60) - total.get("used", 0) - sum(extra_for(a) for a in allowances)
         if left <= SHOW_SECONDS_TOTAL and (best is None or left < best[0]):   # 共用總額度：剩 60 分鐘以內就顯示
             best = (left, t("共用總額度"))
-    if best is None:
-        return None
-    left, name = best
-    return t("{name}　剩 {left}", name=name, left=fmt_left(left)), left <= WARN_SECONDS
+    return best
 
 
 # ---------------------------------------------------------------- 設定（開 / 關）

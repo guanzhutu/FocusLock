@@ -64,8 +64,10 @@ def run(ag, fg, visible):
             mock.patch.object(A, "window_text", return_value="t"), \
             mock.patch.object(A, "is_browser", side_effect=lambda h: WINDOWS[h][0] == "chrome.exe"), \
             mock.patch.object(ag, "_site_of", side_effect=lambda h, title, now: WINDOWS[h][1], create=True):
+        vis = ag._visible(fg, 0.0)
         ag._add_delta(exe, site, 1.0)
-        ag._count_visible(fg, exe, site, 1.0, 0.0)
+        ag._count_visible(vis, exe, site, 1.0)
+    return vis
 
 
 class CountVisible(unittest.TestCase):
@@ -92,6 +94,25 @@ class CountVisible(unittest.TestCase):
         run(ag, 1, [1, 3, 4])                    # 前景不是成員 → 另一個螢幕的第一個成員算一秒
         self.assertEqual(ag.delta_sites, {"facebook.com": 1.0})
         self.assertEqual(ag.delta_apps, {"masterduel.exe": 1.0, "chrome.exe": 1.0})
+
+
+class OverlayOtherMonitor(unittest.TestCase):
+    def test_timer_follows_visible_window(self):
+        # 前景在別的程式，左邊螢幕開著 YouTube（共用總額度剩 29 分）→ 計時器照樣顯示，放在 YouTube 那個螢幕
+        total = {"minutes": 60, "limit": 3600, "used": 31 * 60, "exhausted": False,
+                 "items": [{"kind": "site", "target": "youtube.com"}]}
+        ag = make_agent(total)
+        ag.allowances = [{"kind": "site", "target": "youtube.com", "minutes": 0, "used": 0, "limit": 0,
+                          "exhausted": False, "enforced": False}]
+        ag.unconfirmed_sites, ag.unconfirmed_apps = {}, {}
+        ag.overlay = mock.Mock(enabled=True)
+        vis = run(ag, 1, [1, 2])
+        ag.delta_sites, ag.delta_apps = {}, {}
+        ag.update_overlay(1, "masterduel.exe", "", vis)
+        text, warn, where = ag.overlay.show.call_args[0]
+        self.assertEqual((text, warn, where), ("共用總額度　剩 29:00", False, 2))
+        ag.update_overlay(1, "masterduel.exe", "", [])      # YouTube 縮小了 → 消失
+        ag.overlay.hide.assert_called()
 
 
 class FullscreenSite(unittest.TestCase):

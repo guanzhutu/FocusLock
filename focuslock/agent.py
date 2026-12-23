@@ -377,19 +377,23 @@ class Agent:
         if site:
             self.delta_sites[site] = self.delta_sites.get(site, 0.0) + dt
 
-    def _count_visible(self, fg, exe: str, site: str, dt: float, now: float) -> None:
-        """前景以外、但顯示在螢幕上的視窗（另一個螢幕、並排的視窗）也算：縮小或被擋住的不算。
-        同一個程式 / 網站每秒只算一次；共用總額度的成員每秒最多扣一份（兩個螢幕都開分心網站，也只扣一秒）。"""
-        seen_apps, seen_sites = {exe}, ({site} if site else set())
-        member_used = self._member("app", exe) or self._member("site", site)
+    def _visible(self, fg, now: float) -> list:
+        """前景以外、但顯示在螢幕上的視窗（另一個螢幕、並排的視窗）：[(hwnd, exe, 網站, 執行檔路徑)]。"""
+        out = []
         for h in visible_windows():
             if not h or h == fg:
                 continue
             e, path = exe_info(h)
-            if not e:
-                continue
-            title = window_text(h)
-            st = self._site_of(h, title, now) if is_browser(h) else ""
+            if e:
+                out.append((h, e, self._site_of(h, window_text(h), now) if is_browser(h) else "", path))
+        return out
+
+    def _count_visible(self, vis, exe: str, site: str, dt: float) -> None:
+        """看得到的視窗也算：縮小或被擋住的不算。
+        同一個程式 / 網站每秒只算一次；共用總額度的成員每秒最多扣一份（兩個螢幕都開分心網站，也只扣一秒）。"""
+        seen_apps, seen_sites = {exe}, ({site} if site else set())
+        member_used = self._member("app", exe) or self._member("site", site)
+        for h, e, st, path in vis:
             e2 = e if e not in seen_apps else ""
             s2 = st if st and st not in seen_sites else ""
             if e2 and self._member("app", e2):
@@ -416,15 +420,17 @@ class Agent:
             self.app_names[exe] = file_description(path) if path else ""
         active = bool(fg) and (idle_seconds() < IDLE_LIMIT or is_fullscreen(fg) or display_required())
         counted = self.tracker.add(now, exe, site, active, self.app_names.get(exe, ""))
+        try:
+            vis = self._visible(fg, now) if fg else []
+        except Exception as e:              # 額外的視窗讀不到也不能影響前景的記錄
+            log.info("讀不到其他看得到的視窗：%s", e)
+            vis = []
         if counted:
             self._add_delta(exe, site, counted)
-            try:
-                self._count_visible(fg, exe, site, counted, now)
-            except Exception as e:          # 額外的視窗算不到也不能影響前景的記錄
-                log.info("其他視窗的使用時間沒算到：%s", e)
+            self._count_visible(vis, exe, site, counted)
         if now - self.last_report >= REPORT_EVERY and (self.delta_apps or self.delta_sites):
             self.report_usage(now)
-        self.update_overlay(fg, exe, site)
+        self.update_overlay(fg, exe, site, vis)
 
     def quiet_below(self) -> float:
         """浮動計時器開著時，最後 10 分鐘交給計時器倒數，不再跳提醒通知（用完的通知照常）。"""
@@ -433,23 +439,29 @@ class Agent:
             return float(SHOW_SECONDS)
         return 0.0
 
-    def update_overlay(self, fg, exe: str, site: str) -> None:
-        """前景是有額度的網站 / 程式 → 右下角顯示剩餘時間（每秒更新，連還沒回報的秒數也算進去）。"""
+    def update_overlay(self, fg, exe: str, site: str, vis=()) -> None:
+        """前景或螢幕上看得到的視窗是有額度的網站 / 程式 → 右下角顯示剩餘時間（每秒更新，連還沒回報的秒數也算進去）。
+        顯示在最快用完的那個視窗所在的螢幕。"""
         ov = self.overlay
         if not ov:
             return
         if not ov.enabled or not fg:
             ov.hide()
             return
-        from focuslock.overlay import timer_text
+        from focuslock.overlay import format_timer, timer_best
         es, ea = dict(self.unconfirmed_sites), dict(self.unconfirmed_apps)
         for k, v in self.delta_sites.items():
             es[k] = es.get(k, 0.0) + v
         for k, v in self.delta_apps.items():
             ea[k] = ea.get(k, 0.0) + v
-        res = timer_text(exe, site, self.allowances, es, ea, self.exceptions, self.total)
-        if res:
-            ov.show(res[0], res[1], fg)
+        best, where = None, fg
+        for h, e, st in [(fg, exe, site)] + [(v[0], v[1], v[2]) for v in vis]:
+            b = timer_best(e, st, self.allowances, es, ea, self.exceptions, self.total)
+            if b and (best is None or b[0] < best[0]):
+                best, where = b, h
+        if best:
+            text, warn = format_timer(best)
+            ov.show(text, warn, where)
         else:
             ov.hide()
 
