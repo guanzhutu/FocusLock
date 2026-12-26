@@ -169,6 +169,10 @@ def handle(msg: dict) -> dict:
                 a = ctl.use_allowance_token(msg.get("kind", "site"), msg.get("target", ""))
                 log.info("使用額度重置券：%s，本週剩 %d 張", "共用總額度" if a["kind"] == "total" else a["target"],
                          ctl.allowance_tokens_left())
+            elif cmd == "set_holidays":
+                ctl.set_holidays(msg.get("countries", []), int(msg.get("as", 5)))
+                log.info("國定假日：%s，套用%s的設定", "、".join(ctl.s.holiday_countries) or "不使用",
+                         "週六" if ctl.s.holiday_as == 5 else "週日")
             elif cmd == "set_lang":
                 ctl.set_lang(msg.get("lang", "zh"))
                 log.info("介面語言：%s", ctl.s.lang)

@@ -433,6 +433,8 @@ class State:
     allowance_total: dict | None = None                   # 舊版欄位（今天的總額度 {"minutes","mode"}；只用來轉換）
     allowance_profiles: list[dict] = field(default_factory=list)  # 額度方案 [{"id","name","items","mode","shared"}]
     profile_days: list[str] = field(default_factory=list)  # 週一～週日各用哪個方案（7 個 id）
+    holiday_countries: list[str] = field(default_factory=list)  # 國定假日：哪些國家（TW / US），放假日套用 holiday_as 那天的設定
+    holiday_as: int = 5                                   # 國定假日套用星期幾的設定（5 = 週六、6 = 週日）
     profile_override: dict | None = None                  # 臨時切換 {"profile": id, "until": "YYYY-MM-DD"（含）}
     allowance_skip_day: str = ""                          # 重置券：這一天額度用完也不擋
     allowance_reset: str = "07:00"                        # 每日額度每天幾點重置
@@ -844,6 +846,10 @@ class Controller:
             "allowance_profiles": [dict(p) for p in self.s.allowance_profiles],
             "profile_days": list(self.s.profile_days),
             "profile_override": self.s.profile_override,
+            "holiday_countries": list(self.s.holiday_countries),
+            "holiday_as": self.s.holiday_as,
+            "today_holiday": self.holiday(self.today()),
+            "tomorrow_holiday": self.holiday(self._tomorrow()),
             "active_profile": self.profile_for_day(self.today()),
             "tomorrow_profile": self.profile_for_day(self._tomorrow()),
             "allowance_day": self.today(),
@@ -1028,8 +1034,27 @@ class Controller:
         ids = [p["id"] for p in self.s.allowance_profiles]
         if ov and day <= ov["until"] and ov["profile"] in ids:
             return ov["profile"]
-        pid = self.s.profile_days[date.fromisoformat(day).weekday()]
+        pid = self.s.profile_days[self.day_index(day)]
         return pid if pid in ids else ids[0]
+
+    def holiday(self, day: str) -> str:
+        """這天是不是設定國家的國定假日（名稱；週末不算）。"""
+        from focuslock.holidays import holiday_name
+        return holiday_name(day, self.s.holiday_countries) if self.s.holiday_countries else ""
+
+    def day_index(self, day: str) -> int:
+        """這天用星期幾的設定：國定假日 → holiday_as（週六 / 週日），其他照星期。"""
+        return self.s.holiday_as if self.holiday(day) else date.fromisoformat(day).weekday()
+
+    def set_holidays(self, countries, use_day: int = 5) -> None:
+        """國定假日設定。今天如果因此變嚴立即生效，變鬆等下次重置（跟其他額度設定一樣）。"""
+        from focuslock.holidays import COUNTRIES
+        cs = [c for c in COUNTRIES if c in set(countries or [])]
+        if use_day not in (5, 6):
+            raise RuleError(t("國定假日只能套用週六或週日的設定"))
+        self.s.holiday_countries = cs
+        self.s.holiday_as = use_day
+        self._tighten_today()
 
     def _tomorrow(self) -> str:
         return (date.fromisoformat(self.today()) + timedelta(days=1)).isoformat()

@@ -19,6 +19,7 @@ from tkinter import messagebox, ttk
 
 from focuslock import i18n
 from focuslock.core import WEEKDAY_NAMES, describe_allowance, hm, normalize_shared
+from focuslock.holidays import COUNTRIES, LAST_LUNAR_YEAR, holiday_label, upcoming
 from focuslock.i18n import t
 from focuslock.icons import shared
 from focuslock.theme import COLORS
@@ -276,6 +277,76 @@ class AllowancePicker(tk.Toplevel):
             tab._send(tab._current() + new, t("新增 {n} 個額度", n=len(new)))
 
 
+COUNTRY_NAMES = {"TW": "台灣", "US": "美國"}
+
+
+class HolidayDialog(tk.Toplevel):
+    """國定假日：選國家（台灣 / 美國），放假的平日套用週六或週日的設定。"""
+
+    def __init__(self, tab: "AllowanceTab"):
+        super().__init__(tab)
+        self.tab = tab
+        st = tab.status
+        self.title(t("國定假日"))
+        self.configure(bg=COLORS["bg"])
+        self.transient(tab.winfo_toplevel())
+        self.grab_set()
+        self.resizable(False, False)
+        cur = set(st.get("holiday_countries", []))
+        self.vars = {c: tk.BooleanVar(value=c in cur) for c in COUNTRIES}
+        self.var_as = tk.IntVar(value=int(st.get("holiday_as", 5)))
+        pad = {"padx": 16}
+        ttk.Label(self, text=t("放假的平日自動套用週末的額度設定"), font=(FONT, 10, "bold")).pack(anchor="w", pady=(12, 6), **pad)
+        r = ttk.Frame(self)
+        r.pack(anchor="w", **pad)
+        ttk.Label(r, text=t("國家：")).pack(side="left")
+        for c in COUNTRIES:
+            ttk.Checkbutton(r, text=t(COUNTRY_NAMES[c]), variable=self.vars[c], command=self._refresh).pack(side="left", padx=(0, 10))
+        r = ttk.Frame(self)
+        r.pack(anchor="w", pady=(6, 0), **pad)
+        ttk.Label(r, text=t("套用：")).pack(side="left")
+        for d in (5, 6):
+            ttk.Radiobutton(r, text=t("{day}的設定", day=day_label(d)), value=d, variable=self.var_as).pack(side="left", padx=(0, 10))
+        ttk.Label(self, text=t("接下來的放假日（週末本來就照週末的設定，不列出）："), foreground=MUTED).pack(anchor="w", pady=(10, 2), **pad)
+        self.lbl_list = ttk.Label(self, text="", justify="left")
+        self.lbl_list.pack(anchor="w", **pad)
+        ttk.Label(self, foreground=MUTED, wraplength=380, justify="left",
+                  text=t("台灣依人事總處規則：逢週六提前一天、逢週日延後一天補假，春節遇週末在春節後補假（補假不補班）。"
+                         "農曆節日內建到 {year} 年。美國是聯邦假日。", year=LAST_LUNAR_YEAR)).pack(anchor="w", pady=(10, 0), **pad)
+        bf = ttk.Frame(self)
+        bf.pack(anchor="e", padx=16, pady=14)
+        ttk.Button(bf, text=t("取消"), command=self.destroy).pack(side="right")
+        ttk.Button(bf, text=t("儲存"), style="Accent.TButton", command=self.save).pack(side="right", padx=6)
+        self._refresh()
+
+    def countries(self) -> list[str]:
+        return [c for c in COUNTRIES if self.vars[c].get()]
+
+    def _refresh(self):
+        cs = self.countries()
+        if not cs:
+            self.lbl_list.config(text=t("（沒有選國家：國定假日照平常的星期）"))
+            return
+        start = date.fromisoformat(self.tab.status.get("allowance_day", date.today().isoformat()))
+        rows = [f"{mmdd(d.isoformat())}  {holiday_label(n)}" for d, n in upcoming(cs, start)]
+        self.lbl_list.config(text="\n".join(rows) or t("（沒有）"))
+
+    def save(self):
+        cs, use = self.countries(), self.var_as.get()
+        st = self.tab.status
+        if cs == list(st.get("holiday_countries", [])) and use == int(st.get("holiday_as", 5)):
+            self.destroy()
+            return
+        desc = t("、").join(t(COUNTRY_NAMES[c]) for c in cs) or t("不使用")
+        msg = t("國定假日：{countries}，放假的平日套用{day}的設定。\n\n今天如果因此變嚴立即生效；變鬆要等下次重置。確定嗎？",
+                countries=desc, day=day_label(use))
+        if not messagebox.askyesno(t("國定假日"), msg, parent=self):
+            return
+        r = self.tab._call({"cmd": "set_holidays", "countries": cs, "as": use})
+        if r:
+            self.destroy()
+
+
 class AllowanceTab(ttk.Frame):
     def __init__(self, master, app):
         super().__init__(master)
@@ -303,6 +374,9 @@ class AllowanceTab(ttk.Frame):
         return list(self.status.get("profile_days") or [])
 
     def today_idx(self) -> int:
+        """今天用星期幾的設定：國定假日 → 套用週六 / 週日的設定，其他照星期。"""
+        if self.status.get("today_holiday"):
+            return int(self.status.get("holiday_as", 5))
         return date.fromisoformat(self.status.get("allowance_day", date.today().isoformat())).weekday()
 
     def override_active(self) -> dict | None:
@@ -459,6 +533,7 @@ class AllowanceTab(ttk.Frame):
         self.lbl_edit = ttk.Label(r2, text="", foreground=MUTED, wraplength=560, justify="left")
         self.lbl_edit.pack(side="left")
         self.btn_cancel_ov = ttk.Button(r2, text=t("取消臨時切換"), command=self.cancel_override)
+        self.btn_holiday = ttk.Button(r2, text=t("🎌 國定假日…"), command=lambda: HolidayDialog(self))   # 編輯時才顯示
         # 舊版臨時切換還在生效時才顯示（新版不能再建立臨時切換，某一天要特別處理請用定時封鎖的指定日期）
 
         # 額度模式：兩個切換鈕只切換「看哪一套」；「設為使用中」才改這幾天用的模式
@@ -568,7 +643,10 @@ class AllowanceTab(ttk.Frame):
             cb.config(style="Today.TCheckbutton" if i == ti else "TCheckbutton")
         info = self.plan_info()
         if self.editing:
-            edit = t("正在編輯：{days}（今天是{today}）", days=self.edit_name(), today=day_label(ti))
+            if st.get("today_holiday"):
+                edit = t("正在編輯：{days}（今天放假，套用{today}的設定）", days=self.edit_name(), today=day_label(ti))
+            else:
+                edit = t("正在編輯：{days}（今天是{today}）", days=self.edit_name(), today=day_label(ti))
         else:
             edit = t("顯示：{days}。按「✎ 編輯」才能修改（可以一次勾好幾天）。", days=self.edit_name())
         if info and info["mixed"]:
@@ -580,7 +658,10 @@ class AllowanceTab(ttk.Frame):
 
         # 今天 / 下次重置 / 舊版臨時切換
         ov = self.override_active()
+        hol = st.get("today_holiday")
         self.lbl_today.config(text=t("今天 {day}", day=mmdd(today))
+                                   + (t("・國定假日：{name}（套用{day}的設定）", name=holiday_label(hol),
+                                        day=day_label(int(st.get("holiday_as", 5)))) if hol else "")
                                    + (t("　（臨時切換到 {until}）", until=mmdd(ov['until'])) if ov else ""))
         nr = st.get("next_reset_wall", 0)
         self.lbl_sub.config(text=t("下次重置：{when}。新增、減少分鐘立即生效；放寬要等下次重置。",
@@ -644,13 +725,16 @@ class AllowanceTab(ttk.Frame):
             self.day_edit.pack(side="left", fill="x", expand=True)
             self.btn_edit.config(text=t("完成"), style="TButton")
             self.edit_tools.pack(side="left")
+            self.btn_holiday.pack(side="right", padx=(4, 0))
         else:
             self.day_edit.pack_forget()
             self.day_view.pack(side="left")
             self.btn_edit.config(text=t("✎ 編輯"), style="Accent.TButton")
             self.edit_tools.pack_forget()
+            self.btn_holiday.pack_forget()
         for i, b in enumerate(self.day_btns):
-            b.config(text=t("{d}（今天）", d=_wd(i)) if i == ti else _wd(i),
+            label = (t("{d}（今天・假日）", d=_wd(i)) if self.status.get("today_holiday") else t("{d}（今天）", d=_wd(i)))
+            b.config(text=label if i == ti else _wd(i),
                      style="SegOn.TButton" if i in self.ticked else "Seg.TButton")
 
     def toggle_edit(self):
